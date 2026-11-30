@@ -55,7 +55,7 @@ class SupportService {
   }
   async transcribeMessage(scope, row, payload, context, check = async () => {}) {
     if (payload.transcribed) return payload;
-    if (!this.transcribe) fail('transcription_provider_required', 422);
+
     const fingerprint = this.audioFingerprint(row, payload);
     const cacheId = fingerprint ? scopedId(scope, 'transcript', fingerprint) : '';
     const applyCached = async cached => {
@@ -68,6 +68,9 @@ class SupportService {
       await this.audit(scope, 'transcription_reused', row._id);
       return payload;
     };
+    if (cacheId) { const cached = await this.col('transcripts').findOne({ _id: cacheId, ...scope, state: 'done' }); if (cached) return applyCached(cached); }
+    await require('./local_transcription').requireLocal(this, scope, row);
+    if (!this.transcribe) fail('transcription_provider_required', 422);
     let claim = null;
     if (cacheId) {
       const cached = await this.col('transcripts').findOne({ _id: cacheId, ...scope, state: 'done' });
@@ -92,6 +95,7 @@ class SupportService {
     const units = { inputTokens: 0, outputTokens: 0, audioSeconds: row.audio.seconds, processingUnits: row.audio.seconds, costUsd: null };
     await this.col('usage').insertOne({ _id: attemptId, ...scope, conversationId: context.jid, messageId: row._id, model: this.transcribe.model, kind: 'transcription', ...units, result: 'started', at: this.now() });
     try {
+      await require('./local_transcription').requireLocal(this, scope, row);
       const result = await this.transcribe.run(payload.raw, row.audio, { ...scope, ...context, messageId: row._id });
       payload.text = text(result.text, 50000); payload.transcribed = true;
       await check();

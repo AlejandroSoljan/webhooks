@@ -376,3 +376,18 @@ for (const destination of ['target', 'new']) test('followup panel requires expli
   const request=calls.find(m=>m.action==='SAVE' && m.fields?._followupResolution);assert.equal(request.fields._followupResolution.choice,destination==='new'?'new':'existing');assert.equal(task.fields.description,'Mi edición y audio');assert.equal(w.document.querySelector('#field-description').value,'Mi edición y audio');assert.equal(w.document.querySelector('#followupChoice').hidden,true);
  }finally{w.close();}
 });
+
+test('transcription settings show local mode and send download and explicit mode without saving a ticket',async()=>{
+ const dom=new JSDOM(html,{url:'chrome-extension://test/panel.html',runScripts:'outside-only'}),w=dom.window,calls=[];
+ w.chrome={tabs:{query:async()=>[]},storage:{session:{get:async()=>({})},onChanged:{addListener(){}}},runtime:{sendMessage:async m=>{
+  if(m.action==='SESSION')return{data:{tenantId:'a',userId:'one',choices:{}}};if(m.action==='INDEX')return{data:{owner:'a:one',chats:[]}};
+  if(m.action==='LOCAL_TRANSCRIPTION'){calls.push(m);return{data:{mode:m.operation==='mode'?m.mode:'local',phase:'not_installed',installed:false,counts:[],language:'es'}};}return{data:{}};
+ }}};
+ w.AbortSignal=globalThis.AbortSignal; w.fetch=async(url,options)=>{const body=JSON.parse(options.body);calls.push({action:'LOCAL_TRANSCRIPTION',operation:body.action,mode:body.mode});return{ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>({mode:body.action==='mode'?body.mode:'local',phase:'not_installed',installed:false,counts:[],language:'es'})};};
+ try {w.eval(source);await pause();w.document.querySelector('#settingsToggle').click();const detail=w.document.querySelector('#transcriptionSettings');detail.open=true;await pause();
+  assert.match(w.document.querySelector('#transcriptionStatus').textContent,/Modo local activo/);
+  w.document.querySelector('#downloadTranscription').click();await pause();assert.ok(calls.some(m=>m.operation==='download'));
+  w.document.querySelector('#transcriptionMode').value='local';w.document.querySelector('#saveTranscriptionMode').click();await pause();assert.ok(calls.some(m=>m.operation==='mode'&&m.mode==='local'));
+  assert.ok(calls.every(m=>m.action==='LOCAL_TRANSCRIPTION'));
+ }finally{w.close();}
+});

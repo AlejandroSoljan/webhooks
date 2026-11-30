@@ -1,0 +1,27 @@
+Asisto | Version: 5.00.360 | Fecha: 2026-11-30
+
+TRANSCRIPCION LOCAL EN ESPANOL
+1. Si ya tenes el agente instalado, extrae todo este ZIP y ejecuta Actualizar.cmd
+   con el mismo usuario de Windows. Conserva el perfil y la vinculacion WhatsApp.
+2. Actualiza la extension con la carpeta Extension de este ZIP (version 1.0.73),
+   pulsa Recargar en chrome://extensions y recarga WhatsApp Web.
+3. En el engranaje de la extension, abri Transcripcion de audios.
+4. Elegi Local en esta PC - Espanol y pulsa Aplicar modo. Desde ese momento
+   el servidor no envia audios a OpenAI, aunque falte descargar el modelo.
+5. Pulsa Descargar modelo y motor local. Espera hasta Modelo listo.
+   Descarga aproximada: 590 MB. Requiere Windows x64, espacio para extraer
+   el motor y guardar el modelo, y una PC encendida con el agente ejecutandose.
+6. Si falla un audio, revisa el estado y usa Reintentar audios pendientes.
+
+Modelo: Whisper Small multilingue, idioma fijado a es, CPU INT8.
+Motor: faster-whisper 1.2.1 / CTranslate2 4.6.2 / PyAV 16.0.1.
+Se instala dentro del perfil del agente. No requiere Python instalado ni GPU.
+Las descargas se verifican con SHA-256 y el modelo se carga sin acceso a red.
+Nunca cambia automaticamente a OpenAI ante fallos. Para volver a la API hay
+que elegir OpenAI y aplicar expresamente (esa opcion tiene costo).
+La generacion y clasificacion de tareas con IA siguen teniendo su costo.
+El modelo no se descarga ni activa automaticamente para otros usuarios.
+Los audios sin contenido recuperable quedan pendientes/con error visible;
+no se inventa una transcripcion ni se cobra una alternativa.
+
+INSTALACION NUEVA: ejecuta Instalar.cmd y segui la vinculacion habitual.

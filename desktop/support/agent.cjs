@@ -59,6 +59,7 @@ async function run(options = {}) {
     if (!response.ok) { const error = new Error('Agent request failed'); error.status = response.status; throw error; }
     return response.json();
   };
+  options.transcription?.setRemote(request);
   const stopSocket = () => { socketGeneration++; const current = socket; socket = undefined; current?.end(undefined); };
   const quit = () => { stopped = true; stopSocket(); };
   process.on('SIGINT', quit); process.on('SIGTERM', quit);
@@ -190,6 +191,7 @@ async function run(options = {}) {
         for (const contact of contactBatch) if (contactName(contact.jid) === contact.name) contactPending.delete(contact.jid);
         store.write('contacts-pending', [...contactPending]);
       }
+      void options.transcription?.tick(b, socket);
       // Processing must progress even when a subsequent upload times out.
       await request('work');
       await request('heartbeat', { queuedMessages: (store.read('outbox-index') || []).length });
@@ -222,8 +224,9 @@ async function run(options = {}) {
 }
 async function main() {
   const profile = process.argv[2], store = storage(profile);
-  const local = await startLocal({ readAccount: () => store.read('account') });
-  try { await run({ profile, store }); }
+  const transcription = require('./transcription.cjs').createLocalTranscriber(profile);
+  const local = await startLocal({ readAccount: () => store.read('account'), transcription });
+  try { await run({ profile, store, transcription }); }
   finally { local.closeAllConnections(); await new Promise(resolve => local.close(resolve)); }
 }
 if (require.main === module) main().catch(() => { console.error('Asisto: no se pudo iniciar el agente. Se reintentará automáticamente.'); process.exitCode = 1; });

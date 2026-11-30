@@ -175,6 +175,14 @@ function createDeviceRouter({ getService, publicOrigin }) {
     }
     return { accepted: req.body.contacts.length };
   }));
+  router.post('/transcription/settings', route(async (req, s) => {
+    const ctx = await context(req, s);
+    return require('./local_transcription').settings(s, ctx.scope, req.body);
+  }));
+  for (const action of ['next', 'complete']) router.post('/transcription/' + action, route(async (req, s) => {
+    const ctx = await context(req, s); await assertLease(s, ctx);
+    return require('./local_transcription')[action](s, ctx.scope, req.body);
+  }));
   router.post('/work', route(async (req, s) => {
     const ctx = await context(req, s); await assertLease(s, ctx);
     // A slow transcription may outlive the agent's HTTP timeout. Do not start

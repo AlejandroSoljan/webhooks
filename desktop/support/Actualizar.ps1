@@ -5,7 +5,7 @@ $agentRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'AsistoSupport'
 $profilesDirectory = Join-Path $agentRoot 'profiles'
 $profiles = @(Get-ChildItem -LiteralPath $profilesDirectory -Directory -ErrorAction Stop | Where-Object { $_.Name -match '^[a-fA-F0-9-]{36}$' })
 if (-not $profiles.Count) { throw 'No hay un agente instalado para este usuario de Windows. No se creo ningun perfil.' }
-$files = @('agent.cjs','media-stream-patch.cjs','run.ps1')
+$files = @('agent.cjs','transcription.cjs','transcribe.py','transcription-assets.json','local.cjs','media-stream-patch.cjs','run.ps1')
 foreach ($name in $files) { if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $name))) { throw "Falta $name. Extrae el ZIP completo antes de actualizar." } }
 foreach ($profile in $profiles) {
   $taskName = 'AsistoSupport-' + $profile.Name

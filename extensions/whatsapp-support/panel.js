@@ -203,6 +203,13 @@ function toggleSettings(open) {
 }
 function saveState(message = '', state = '') { $('saveState').textContent = message; $('saveState').className = 'save-state' + (state ? ' ' + state : ''); }
 async function api(action, values = {}) {
+  if (action === 'LOCAL_TRANSCRIPTION') {
+    // Talk to the installed agent directly: an older background worker must not
+    // reject new settings after a shared-folder update.
+    const result = await fetch('http://127.0.0.1:17658/transcription', { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(20000), headers: { 'Content-Type': 'application/json', 'X-Asisto-Local': '1', 'X-Asisto-Extension-Id': chrome.runtime.id }, body: JSON.stringify({ action: values.operation || 'status', mode: values.mode, owner }) });
+    if (!result.headers.get('content-type')?.includes('application/json') || [403,404].includes(result.status)) throw Error('local_agent_update_required');
+    const data = await result.json(); if (!result.ok) throw Error(data.error || 'local_agent_update_required'); return data;
+  }
   const response = await chrome.runtime.sendMessage({ action, owner, ...values });
   if (response?.error) throw new Error(response.error);
   return response.data;
@@ -669,3 +676,35 @@ $('whatsappConnect').onclick = () => loadWhatsappStatus(true);
 $('whatsappSettings').addEventListener('toggle', () => { stopWhatsappStatus(); if ($('whatsappSettings').open) loadWhatsappStatus(); });
 document.addEventListener('visibilitychange', () => { stopWhatsappStatus(); if (!document.hidden) loadWhatsappStatus(); });
 window.addEventListener('pagehide', stopWhatsappStatus);
+
+// Local-only transcription settings. Poll only while this section is visible.
+let transcriptionTimer, transcriptionRequest = false;
+const transcriptionErrors = {
+ local_agent_update_required: 'Actualizá el agente de esta PC con el enlace de abajo y ejecutá Actualizar.cmd. No hace falta volver a vincular WhatsApp.',
+ local_model_not_ready: 'Primero descargá el modelo y esperá que termine la instalación.',
+ local_transcription_pending: 'Audio pendiente de transcripción local. Revisá el modelo en Configuración.',
+ local_transcription_empty: 'No se reconoció voz. El audio quedó pendiente; no se envió a la API.',
+ local_transcription_failed: 'Falló la transcripción local. Podés reintentar; no se usó la API.',
+ model_download_failed: 'No se pudo descargar. Revisá la conexión y volvé a intentar.',
+ model_checksum_failed: 'La descarga no pasó la verificación. Volvé a descargarla.',
+ local_runtime_unavailable: 'No pudo iniciarse el motor local. Volvé a descargarlo.',
+};
+Object.assign(errors, transcriptionErrors);
+async function loadTranscription(operation = 'status') {
+  if (transcriptionRequest) return;
+  clearTimeout(transcriptionTimer); transcriptionRequest = true;
+  const out = $('transcriptionStatus');
+  try {
+    const result = await api('LOCAL_TRANSCRIPTION', { operation, mode: $('transcriptionMode').value });
+    const phases = { not_installed: 'Modelo no instalado.', downloading: 'Descargando ' + (result.item || '') + ': ' + result.progress + '%', ready: 'Modelo instalado y disponible.', error: 'No se pudo completar la instalación.' };
+    out.textContent = (result.mode === 'local' ? 'Modo local activo. ' : 'Modo OpenAI activo. ') + (phases[result.phase] || '') + (result.busy ? ' Transcribiendo audio…' : '') + (result.error || result.lastError ? ' ' + (transcriptionErrors[result.error || result.lastError] || 'Error local: ' + (result.error || result.lastError)) : '') + ' ' + (result.counts || []).filter(r => ['pending','processing','failed'].includes(r._id)).map(r => ({ pending: 'Pendientes', processing: 'Procesando', failed: 'Con error' }[r._id] + ': ' + r.count)).join(' · ');
+    if (document.activeElement !== $('transcriptionMode') || operation === 'mode') $('transcriptionMode').value = result.mode;
+    $('downloadTranscription').disabled = result.downloading || result.installed;
+    $('transcriptionMode').querySelector('option[value="local"]').disabled = false;
+  } catch (error) { out.textContent = transcriptionErrors[error.message] || 'No se pudo consultar el agente local: ' + error.message; }
+  finally { transcriptionRequest = false; if (!document.hidden && !$('settingsPanel').hidden && $('transcriptionSettings').open) transcriptionTimer = setTimeout(() => loadTranscription(), 3000); }
+}
+$('transcriptionSettings').ontoggle = () => { clearTimeout(transcriptionTimer); if ($('transcriptionSettings').open) void loadTranscription(); };
+$('downloadTranscription').onclick = () => loadTranscription('download');
+$('saveTranscriptionMode').onclick = () => loadTranscription('mode');
+$('retryTranscription').onclick = () => loadTranscription('retry');

@@ -1,8 +1,8 @@
 {
   "proyecto": "Asisto Webhooks",
-  "version": "5.00.359",
-  "fecha": "2026-11-20",
-  "rama": "codex/resolve-ticket-followup",
+  "version": "5.00.360",
+  "fecha": "2026-11-30",
+  "rama": "codex/local-spanish-transcription",
   "politica": "Los archivos de codigo y documentacion llevan cabecera. JSON, binarios e imagenes se registran aqui para preservar su formato.",
-  "date": "2026-11-20"
+  "date": "2026-11-30"
 }

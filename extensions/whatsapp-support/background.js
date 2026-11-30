@@ -56,6 +56,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message.owner && message.owner !== session.tenantId + ':' + session.userId) throw new Error('account_changed');
     const id = encodeURIComponent(String(message.id || ''));
     switch (message.action) {
+      case 'LOCAL_TRANSCRIPTION': {
+        const response = await fetch('http://127.0.0.1:17658/transcription', { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(20000), headers: { 'Content-Type': 'application/json', 'X-Asisto-Local': '1', 'X-Asisto-Extension-Id': chrome.runtime.id }, body: JSON.stringify({ action: message.operation || 'status', mode: message.mode, owner: session.tenantId + ':' + session.userId }) });
+        if (!response.headers.get('content-type')?.includes('application/json') || response.status === 404 || response.status === 403) throw Error('local_agent_update_required');
+        const result = await response.json(); if (!response.ok) throw Error(result.error || 'local_agent_update_required'); return result;
+      }
       case 'WHATSAPP_STATUS': return api('/whatsapp/session');
       case 'WHATSAPP_CONNECT': return api('/whatsapp/session', {}, session.csrf);
       case 'CONTACT_CONTROL': return api('/contact-control?q=' + encodeURIComponent(String(message.query || '')));
