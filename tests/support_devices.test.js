@@ -162,3 +162,16 @@ test('desktop session is projected into the existing WhatsApp panel and rejects 
   assert.deepEqual((await call('/session', { state: 'connected', number: '5491111111111:2@s.whatsapp.net' }, headers)).body, { ok: true });
   assert.equal((await call('/messages', { messages: [] }, headers)).status, 200);
 });
+
+// Transcription endpoints use device credentials through the global gate.
+test('local transcription routes pass browser auth gate and retain device isolation', async () => {
+  for (const action of ['settings','next','complete']) assert.equal((await call('/transcription/'+action)).status,401);
+  const headers=await register('a');
+  const chosen=await call('/transcription/settings',{mode:'local'},headers);
+  assert.equal(chosen.status,200);assert.equal(chosen.body.mode,'local');
+  assert.equal((await call('/transcription/next',{},headers)).status,409);
+  assert.equal((await call('/heartbeat',{},headers)).status,200);
+  assert.deepEqual((await call('/transcription/next',{},headers)).body,{job:null});
+  const otherHeaders=await register('b');
+  assert.equal((await call('/transcription/settings',{},otherHeaders)).body.mode,'api');
+});
