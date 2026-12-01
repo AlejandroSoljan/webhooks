@@ -12,6 +12,8 @@ La carga requiere una clave de App Store Connect con permisos de carga. Configur
 
 El workflow verifica el entitlement de producción en el archivo firmado antes de cargarlo. Confirmar el procesamiento en TestFlight desde App Store Connect, app 6837477271.
 
+Si un trabajo se interrumpe antes de la carga, comprobar primero que App Store Connect no recibió ese número. La etiqueta `mecan-testflight-1.0.0-r<N>-retry<K>` conserva el número de compilación N al repetir la firma. El llavero temporal permanece desbloqueado durante la compilación y se elimina al concluir el trabajo.
+
 Pendientes de la beta: vincular los tokens FCM al turnero, implementar la apertura desde avisos y verificar cámara, cuenta y notificaciones en un iPhone.
 
 ## QR de turnos en iPhone
