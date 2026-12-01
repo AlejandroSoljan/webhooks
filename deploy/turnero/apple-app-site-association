@@ -1,0 +1,11 @@
+{
+  "applinks": {
+    "details": [{
+      "appIDs": ["6TJ9WJ9766.ar.com.asisto.mecan"],
+      "components": [
+        { "/": "/customer-app/MCN", "?": { "claim": "?*" } },
+        { "/": "/customer-app/MCN", "?": { "presence": "?*" } }
+      ]
+    }]
+  }
+}

@@ -1,2 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>aps-environment</key><string>$(MECAN_APS_ENVIRONMENT)</string></dict></plist>
+<plist version="1.0">
+<dict>
+    <key>aps-environment</key>
+    <string>$(MECAN_APS_ENVIRONMENT)</string>
+    <key>com.apple.developer.associated-domains</key>
+    <array>
+        <string>applinks:asistobot.com.ar</string>
+        <string>applinks:asisto.com.ar</string>
+    </array>
+</dict>
+</plist>

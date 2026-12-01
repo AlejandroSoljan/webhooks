@@ -21,6 +21,10 @@ jobs:
         working-directory: ios-mecan
     steps:
       - uses: actions/checkout@v4
+      - name: Verify QR routing
+        run: |
+          swiftc Sources/MecanTicketLink.swift Tests/main.swift -o "$RUNNER_TEMP/test-ticket-links"
+          "$RUNNER_TEMP/test-ticket-links"
       - name: Generate Xcode project
         run: |
           brew install xcodegen
@@ -85,6 +89,12 @@ jobs:
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" archive
           codesign -d --entitlements :- "$signing/Mecan.xcarchive/Products/Applications/Mecan.app" > "$signing/entitlements.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$signing/entitlements.plist")" = production
+          python3 - "$signing/entitlements.plist" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              domains = plistlib.load(f)["com.apple.developer.associated-domains"]
+          assert set(domains) == {"applinks:asistobot.com.ar", "applinks:asisto.com.ar"}
+          PY
           options="$signing/export.plist"
           /usr/libexec/PlistBuddy -c 'Add :method string app-store-connect' \
             -c 'Add :destination string upload' -c 'Add :teamID string 6TJ9WJ9766' \

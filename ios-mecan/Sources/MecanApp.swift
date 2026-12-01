@@ -41,10 +41,15 @@ struct MecanApp: App {
 private struct MecanHome: View {
     @State private var failed = false
     @State private var attempt = 0
+    @State private var destination = MecanTicketLink.home
 
     var body: some View {
-        MecanWebView { failed = $0 }
+        MecanWebView(destination: destination) { failed = $0 }
             .id(attempt)
+            .onOpenURL(perform: openTicket)
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                if let url = activity.webpageURL { openTicket(url) }
+            }
             .overlay {
                 if failed {
                     ContentUnavailableView {
@@ -59,9 +64,17 @@ private struct MecanHome: View {
                 }
             }
     }
+
+    private func openTicket(_ url: URL) {
+        guard let target = MecanTicketLink.destination(for: url) else { return }
+        destination = target
+        failed = false
+        attempt += 1
+    }
 }
 
 private struct MecanWebView: UIViewRepresentable {
+    let destination: URL
     var loadFailed: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -73,7 +86,7 @@ private struct MecanWebView: UIViewRepresentable {
         configuration.allowsInlineMediaPlayback = true
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
-        view.load(URLRequest(url: URL(string: "https://asisto.com.ar/customer-app/MCN")!, timeoutInterval: 25))
+        view.load(URLRequest(url: destination, timeoutInterval: 25))
         return view
     }
 
