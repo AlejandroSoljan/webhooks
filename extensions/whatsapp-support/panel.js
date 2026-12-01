@@ -558,7 +558,18 @@ $('discardChanges').onclick = () => run(async () => {
   setTimeout(() => run(refresh), 800);
 });
 function mappingReady() { return ['hubspot-owner','pipeline','stage','property-category','value-category','property-errorType','value-errorType','property-channel','value-channel'].every(id => $(id)?.value); }
+function requireCompanyBeforePublish() {
+  if ($('field-companyId')?.value.trim()) return true;
+  const message = 'Falta asignar la empresa. Elegí una empresa de las sugerencias antes de guardar el ticket en HubSpot. Tus cambios se conservan.';
+  notice(message, true);
+  window.alert(message);
+  const field = $('field-company');
+  field?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  field?.focus();
+  return false;
+}
 async function publishCurrent(alreadySaved = false) {
+  if (!requireCompanyBeforePublish()) return;
   const mapping = { ownerId: $('hubspot-owner').value, pipelineId: $('pipeline').value, stageId: $('stage').value, fields: {} };
   for (const field of ['category','errorType','channel']) { const property = $('property-' + field).value, value = $('value-' + field)?.value; if (!property || !value) throw new Error('hubspot_mapping_required'); mapping.fields[field] = { property, value }; }
   if (!mapping.ownerId) throw new Error('invalid_hubspot_owner');
@@ -574,6 +585,7 @@ async function publishCurrent(alreadySaved = false) {
   setTimeout(() => run(refresh), 800);
 }
 async function saveAndPublish() {
+  if (!requireCompanyBeforePublish()) return;
   if (!await resolveFollowupChoice()) return;
   if (!await save({ hubSpotPending: true })) return;
   try {

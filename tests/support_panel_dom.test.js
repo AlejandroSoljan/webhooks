@@ -391,3 +391,28 @@ test('transcription settings show local mode and send download and explicit mode
   assert.ok(calls.every(m=>m.action==='LOCAL_TRANSCRIPTION'));
  }finally{w.close();}
 });
+
+test('saving without an assigned company alerts before any mutation and preserves edits',async()=>{
+ const dom=new JSDOM(html,{url:'chrome-extension://test/panel.html',runScripts:'outside-only'}),w=dom.window,calls=[],alerts=[];
+ w.alert=message=>alerts.push(message);
+ w.chrome={tabs:{query:async()=>[]},storage:{session:{get:async()=>({})},onChanged:{addListener(){}}},runtime:{sendMessage:async message=>{
+   calls.push(message.action);
+   if(message.action==='SESSION')return{data:{tenantId:'ALSO',userId:'one',choices:{}}};
+   if(message.action==='INDEX')return{data:{owner:'ALSO:one',chats:[]}};
+   if(message.action==='COMPANY_PROFILE')return{data:{company:null}};
+   if(message.action==='HUBSPOT_SEARCH')return{data:{results:[]}};
+   throw Error(message.action);
+ }}};
+ try{
+   w.eval(source+'\nglobalThis.companyGuardTest={set:value=>{current=value;renderFields();},save:saveAndPublish,publish:publishCurrent,check:requireCompanyBeforePublish};');await pause();
+   w.companyGuardTest.set({id:'task',revision:7,fields:{subject:'Mi titulo',description:'Contenido seleccionado',company:'Nombre escrito sin elegir',companyId:''},source:{}});
+   calls.length=0;
+   await w.companyGuardTest.save();await w.companyGuardTest.publish();
+   assert.equal(alerts.length,2);assert.match(alerts[0],/Falta asignar la empresa/);
+   assert.equal(w.document.activeElement.id,'field-company');
+   assert.equal(w.document.querySelector('#field-description').value,'Contenido seleccionado');
+   assert.deepEqual(calls.filter(action=>['SAVE','PUBLISH','RESOLVE_FOLLOWUP','DISMISS'].includes(action)),[]);
+   w.document.querySelector('#field-companyId').value='123';
+   assert.equal(w.companyGuardTest.check(),true);assert.equal(alerts.length,2);
+ }finally{w.close();}
+});
