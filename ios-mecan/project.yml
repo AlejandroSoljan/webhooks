@@ -6,6 +6,8 @@ targets:
   Mecan:
     type: application
     platform: iOS
+    scheme:
+      testTargets: [MecanStoreTests]
     sources:
       - path: Sources
         excludes: [GoogleService-Info.plist, ImportClipTicket.js]
@@ -33,6 +35,16 @@ targets:
         embed: true
       - package: Firebase
         product: FirebaseMessaging
+  MecanStoreTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [StoreTests]
+    dependencies:
+      - target: Mecan
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ar.com.asisto.mecan.tests
+        GENERATE_INFOPLIST_FILE: YES
   MecanClip:
     type: application.on-demand-install-capable
     platform: iOS

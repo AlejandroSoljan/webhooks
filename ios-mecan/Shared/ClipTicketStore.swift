@@ -22,13 +22,17 @@ enum ClipTicketStore {
 
     static func pending() -> [InstallTicket] {
         let search = query.merging([
-            kSecReturnData as String: true,
+            kSecReturnPersistentRef as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll
         ]) { _, new in new }
         var items: CFTypeRef?
         guard SecItemCopyMatching(search as CFDictionary, &items) == errSecSuccess else { return [] }
-        return (items as? [Data] ?? []).compactMap { data in
-            guard let receipt = try? JSONDecoder().decode(InstallTicket.self, from: data) else { return nil }
+        return (items as? [Data] ?? []).compactMap { reference -> InstallTicket? in
+            let lookup: [String: Any] = [kSecValuePersistentRef as String: reference, kSecReturnData as String: true]
+            var item: CFTypeRef?
+            guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess,
+                  let data = item as? Data,
+                  let receipt = try? JSONDecoder().decode(InstallTicket.self, from: data) else { return nil }
             if Date().timeIntervalSince(receipt.saved) > 86400 {
                 remove(receipt.ticket)
                 return nil
