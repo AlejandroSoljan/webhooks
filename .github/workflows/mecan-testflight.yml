@@ -23,17 +23,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify QR routing
         run: |
-          swiftc Sources/MecanTicketLink.swift Tests/main.swift -o "$RUNNER_TEMP/test-ticket-links"
+          swiftc Sources/MecanTicketLink.swift Shared/InstallTicket.swift Tests/main.swift -o "$RUNNER_TEMP/test-ticket-links"
           "$RUNNER_TEMP/test-ticket-links"
       - name: Generate Xcode project
         run: |
           brew install xcodegen
+      - name: Build and verify the embedded App Clip for simulator
+        if: endsWith(github.ref_name, '-validate')
+        run: |
+          xcodegen generate
+          xcodebuild -quiet -project Mecan.xcodeproj -scheme Mecan -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/sim" CODE_SIGNING_ALLOWED=NO build
+          product="$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Mecan.app"
+          test -f "$product/AppClips/MecanClip.app/MecanClip"
+          test -f "$product/ImportClipTicket.js"
       - name: Sign, archive and upload
+        if: "!endsWith(github.ref_name, '-validate')"
         shell: bash
         env:
           CERTIFICATE: ${{ secrets.MECAN_IOS_CERTIFICATE_BASE64 }}
           CERTIFICATE_PASSWORD: ${{ secrets.MECAN_IOS_CERTIFICATE_PASSWORD }}
-          PROFILE: ${{ secrets.MECAN_IOS_PROFILE_BASE64 }}
+          PROFILE: ${{ secrets.MECAN_IOS_PARENT_CLIP_PROFILE_BASE64 }}
+          CLIP_PROFILE: ${{ secrets.MECAN_IOS_CLIP_PROFILE_BASE64 }}
           ASC_KEY: ${{ secrets.MECAN_ASC_KEY_BASE64 }}
           ASC_KEY_ID: ${{ secrets.MECAN_ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.MECAN_ASC_ISSUER_ID }}
@@ -42,6 +52,7 @@ jobs:
           umask 077
           : "${CERTIFICATE:?Missing distribution certificate}" "${CERTIFICATE_PASSWORD:?Missing certificate password}"
           : "${PROFILE:?Missing provisioning profile}" "${ASC_KEY:?Missing App Store Connect key}"
+          : "${CLIP_PROFILE:?Missing App Clip provisioning profile}"
           : "${ASC_KEY_ID:?Missing key ID}" "${ASC_ISSUER_ID:?Missing issuer ID}"
           signing="$RUNNER_TEMP/mecan-signing"
           mkdir -p "$signing"
@@ -55,8 +66,13 @@ jobs:
           profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           mkdir -p "$profiles"
           cp "$signing/mecan.mobileprovision" "$profiles/$profile_uuid.mobileprovision"
+          printf '%s' "$CLIP_PROFILE" | base64 -D > "$signing/clip.mobileprovision"
+          security cms -D -i "$signing/clip.mobileprovision" > "$signing/clip.plist"
+          clip_uuid=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$signing/clip.plist")
+          test "$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$signing/clip.plist")" = '6TJ9WJ9766.ar.com.asisto.mecan.Clip'
+          cp "$signing/clip.mobileprovision" "$profiles/$clip_uuid.mobileprovision"
           keychain="$signing/signing.keychain-db"
-          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -f "$profiles/$profile_uuid.mobileprovision"; rm -rf "$signing"' EXIT
+          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -f "$profiles/$profile_uuid.mobileprovision" "$profiles/$clip_uuid.mobileprovision"; rm -rf "$signing"' EXIT
           keychain_password=$(openssl rand -hex 32)
           security create-keychain -p "$keychain_password" "$keychain"
           security set-keychain-settings -lut 3600 "$keychain"
@@ -69,19 +85,19 @@ jobs:
               -passout env:CERTIFICATE_PASSWORD -out "$signing/apple-distribution.p12"
           security import "$signing/apple-distribution.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
-          python3 - "$profile_uuid" <<'PY'
+          python3 - "$profile_uuid" "$clip_uuid" <<'PY'
           from pathlib import Path
           import sys
           path = Path("project.yml")
           team_setting = "        DEVELOPMENT_TEAM: 6TJ9WJ9766\n"
           spec = path.read_text()
-          assert spec.count(team_setting) == 1
-          settings = (
-              "        CODE_SIGN_STYLE: Manual\n"
-              "        CODE_SIGN_IDENTITY: Apple Distribution\n"
-              f"        PROVISIONING_PROFILE_SPECIFIER: {sys.argv[1]}\n"
-          )
-          path.write_text(spec.replace(team_setting, team_setting + settings))
+          for bundle, profile in zip(("ar.com.asisto.mecan", "ar.com.asisto.mecan.Clip"), sys.argv[1:]):
+              anchor = f"        PRODUCT_BUNDLE_IDENTIFIER: {bundle}\n" + team_setting
+              assert spec.count(anchor) == 1
+              spec = spec.replace(anchor, anchor + "        CODE_SIGN_STYLE: Manual\n"
+                  + "        CODE_SIGN_IDENTITY: Apple Distribution\n"
+                  + f"        PROVISIONING_PROFILE_SPECIFIER: {profile}\n")
+          path.write_text(spec)
           PY
           xcodegen generate
           build_number="$GITHUB_RUN_NUMBER"
@@ -93,6 +109,9 @@ jobs:
             MECAN_APS_ENVIRONMENT=production \
             CURRENT_PROJECT_VERSION="$build_number" archive
           codesign -d --entitlements :- "$signing/Mecan.xcarchive/Products/Applications/Mecan.app" > "$signing/entitlements.plist"
+          codesign -d --entitlements :- "$signing/Mecan.xcarchive/Products/Applications/Mecan.app/AppClips/MecanClip.app" > "$signing/clip-entitlements.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.parent-application-identifiers:0' "$signing/clip-entitlements.plist")" = '6TJ9WJ9766.ar.com.asisto.mecan'
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-appclip-app-identifiers:0' "$signing/entitlements.plist")" = '6TJ9WJ9766.ar.com.asisto.mecan.Clip'
           test "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$signing/entitlements.plist")" = production
           python3 - "$signing/entitlements.plist" <<'PY'
           import plistlib, sys
@@ -105,7 +124,8 @@ jobs:
             -c 'Add :destination string upload' -c 'Add :teamID string 6TJ9WJ9766' \
             -c 'Add :signingStyle string manual' -c 'Add :signingCertificate string Apple Distribution' \
             -c 'Add :manageAppVersionAndBuildNumber bool false' -c 'Add :provisioningProfiles dict' \
-            -c "Add :provisioningProfiles:ar.com.asisto.mecan string $profile_uuid" "$options"
+            -c "Add :provisioningProfiles:ar.com.asisto.mecan string $profile_uuid" \
+            -c "Add :provisioningProfiles:ar.com.asisto.mecan.Clip string $clip_uuid" "$options"
           xcodebuild -exportArchive -archivePath "$signing/Mecan.xcarchive" \
             -exportPath "$signing/export" -exportOptionsPlist "$options" \
             -allowProvisioningUpdates -authenticationKeyPath "$signing/key.p8" \

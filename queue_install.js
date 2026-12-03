@@ -57,6 +57,7 @@ function restoreMecanInstallReturn(ticketId) {
 }
 
 function offerMecanInstall(ticket) {
+  if (typeof offerMecanIOSInstall === 'function') offerMecanIOSInstall(ticket);
   if (TENANT !== 'MCN' || !MECAN_INSTALL_PROMPT_ENABLED || window.AsistoNative ||
       !/Android/i.test(navigator.userAgent) || !ticket?.id ||
       !['WAITING', 'CALLED'].includes(ticket.status)) return;

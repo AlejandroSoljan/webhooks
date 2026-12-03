@@ -2,6 +2,7 @@ import Foundation
 
 enum MecanTicketLink {
     static let home = URL(string: "https://asisto.com.ar/customer-app/MCN")!
+    static let myTickets = URL(string: "https://asisto.com.ar/customer-app/MCN?view=ticket")!
 
     // Both the kiosk and paper receipts can reference the older domain.
     // Always claim on the app's origin so that WKWebView keeps its existing installation.

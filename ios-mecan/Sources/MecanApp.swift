@@ -41,7 +41,8 @@ struct MecanApp: App {
 private struct MecanHome: View {
     @State private var failed = false
     @State private var attempt = 0
-    @State private var destination = MecanTicketLink.home
+    @State private var destination = ClipTicketStore.pending().isEmpty
+        ? MecanTicketLink.home : MecanTicketLink.myTickets
 
     var body: some View {
         MecanWebView(destination: destination) { failed = $0 }
@@ -66,7 +67,10 @@ private struct MecanHome: View {
     }
 
     private func openTicket(_ url: URL) {
-        guard let target = MecanTicketLink.destination(for: url) else { return }
+        let target = ClipInvocation(url).flatMap { invocation in
+            URL(string: "https://asisto.com.ar/customer-app/MCN?claim=\(invocation.ticket)&view=ticket#code=\(invocation.code)")
+        } ?? MecanTicketLink.destination(for: url)
+        guard let target else { return }
         destination = target
         failed = false
         attempt += 1
@@ -84,6 +88,7 @@ private struct MecanWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
+        configuration.applicationNameForUserAgent = "MecanIOS/1.0.1"
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.load(URLRequest(url: destination, timeoutInterval: 25))
@@ -94,9 +99,42 @@ private struct MecanWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         private let loadFailed: (Bool) -> Void
+        private var importing = false
 
         init(loadFailed: @escaping (Bool) -> Void) {
             self.loadFailed = loadFailed
+        }
+
+        @MainActor
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard !importing, webView.url == MecanTicketLink.myTickets else { return }
+            let pending = ClipTicketStore.pending()
+            guard !pending.isEmpty else { return }
+            importing = true
+            Task { @MainActor in
+                defer { importing = false }
+                do {
+                    guard let file = Bundle.main.url(forResource: "ImportClipTicket", withExtension: "js") else {
+                        throw CocoaError(.fileNoSuchFile)
+                    }
+                    let script = try String(contentsOf: file, encoding: .utf8)
+                    var imported = false
+                    for item in pending {
+                        guard webView.url == MecanTicketLink.myTickets else { return }
+                        let result = try await webView.callAsyncJavaScript(script,
+                            arguments: ["ticket": item.ticket, "clipOwner": item.owner],
+                            in: nil, contentWorld: .defaultClient)
+                        guard let status = result as? String, ["imported", "finished"].contains(status) else { return }
+                        ClipTicketStore.remove(item.ticket)
+                        imported = imported || status == "imported"
+                    }
+                    if imported && webView.url == MecanTicketLink.myTickets {
+                        webView.reload()
+                    }
+                } catch {
+                    if webView.url == MecanTicketLink.myTickets { loadFailed(true) }
+                }
+            }
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

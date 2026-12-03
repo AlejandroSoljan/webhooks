@@ -85,6 +85,7 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `MANAGER_API_URL` | [fleteros_viajes_panel.js:28](../../fleteros_viajes_panel.js#L28) |
 | `MANAGER_API_VERSION` | [fleteros_viajes_panel.js:29](../../fleteros_viajes_panel.js#L29) |
 | `MECAN_INSTALL_PROMPT_ENABLED` | [customer_app_web.js:92](../../customer_app_web.js#L92); [deploy/mecan-install/patch-runtime.cjs:21](../../deploy/mecan-install/patch-runtime.cjs#L21) |
+| `MECAN_IOS_APP_CLIP_ENABLED` | [customer_app_web.js:93](../../customer_app_web.js#L93) |
 | `MIN_LEASE_MS` | [app_asisto_ws.js:172](../../app_asisto_ws.js#L172) |
 | `MONGO_DB` | [app_asisto_ws.js:60](../../app_asisto_ws.js#L60) |
 | `MONGO_URI` | [app_asisto_ws.js:54](../../app_asisto_ws.js#L54); [src/script/migrate_products_tenant.js:6](../../src/script/migrate_products_tenant.js#L6) |

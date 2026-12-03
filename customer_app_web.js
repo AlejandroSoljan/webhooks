@@ -90,6 +90,8 @@ let claimPending=new URLSearchParams(location.search).has('claim');
 let ticketAudioContext=null;let ticketAlertsEnabled=true;
 ${linkReservedTicket.toString()}
 const MECAN_INSTALL_PROMPT_ENABLED=${/^(1|true)$/i.test(process.env.MECAN_INSTALL_PROMPT_ENABLED || '')};
+const MECAN_IOS_APP_CLIP_ENABLED=${process.env.MECAN_IOS_APP_CLIP_ENABLED === '1'};
+${require('./mecan_ios_install').offerMecanIOSInstall.toString()}
 ${offerMecanInstall.toString()}
 ${prepareMecanTicketTransfer.toString()}
 ${mecanTicketAppIntent.toString()}

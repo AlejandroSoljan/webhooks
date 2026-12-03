@@ -8,14 +8,17 @@ targets:
     platform: iOS
     sources:
       - path: Sources
-        excludes: [GoogleService-Info.plist]
+        excludes: [GoogleService-Info.plist, ImportClipTicket.js]
+      - path: Shared
+      - path: Sources/ImportClipTicket.js
+        buildPhase: resources
       - path: Sources/GoogleService-Info.plist
         buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ar.com.asisto.mecan
         DEVELOPMENT_TEAM: 6TJ9WJ9766
-        MARKETING_VERSION: "1.0.0"
+        MARKETING_VERSION: "1.0.1"
         CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
@@ -26,8 +29,30 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Mecan.entitlements
         MECAN_APS_ENVIRONMENT: development
     dependencies:
+      - target: MecanClip
+        embed: true
       - package: Firebase
         product: FirebaseMessaging
+  MecanClip:
+    type: application.on-demand-install-capable
+    platform: iOS
+    sources:
+      - path: Shared
+      - path: Clip
+        excludes: [Info.plist]
+      - path: Sources/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ar.com.asisto.mecan.Clip
+        DEVELOPMENT_TEAM: 6TJ9WJ9766
+        MARKETING_VERSION: "1.0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Clip/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Clip.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
 packages:
   Firebase:
     url: https://github.com/firebase/firebase-ios-sdk
