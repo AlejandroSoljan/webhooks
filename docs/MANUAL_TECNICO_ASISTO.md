@@ -27,7 +27,9 @@ Contrato y seguridad:
 - Si falla el servicio central, el bloque informa indisponibilidad en español, no inventa ceros ni retiene resultados de otro filtro. Las otras estadísticas cargan independientemente. Timeout local de diez segundos, cliente catorce; cancelación y secuencia evitan respuestas tardías de un período anterior. No genera llamadas de IA.
 - Despliegue dedicado: `patch-product-insights.cjs` agrega sólo los puntos de montaje/lectura y envuelve la página instalada. Conserva los cambios locales de vencimiento, reapertura y estadísticas operativas; no reemplazar archivos de cola con versiones de main sin compararlos. Validar AWS y Mecan, permisos, filtros, estados vacíos/errores y ausencia de PII antes de dar por terminado.
 
-Backend 5.00.301: MCN reactiva Consulta_sql 195 por decisión del negocio, sólo con stock. Una respuesta vacía muestra “Producto sin stock o no disponible” sin precio ni error técnico; la API no distingue inexistencia de falta de stock. Se conserva LP1, caché por origen, lectores y accesos. Contrato en [Catálogo SQL MCN](mcn_catalog_sql.md).
+Cambio MCN 2026-12-04: fichas y precios incluyen artículos activos con stock positivo, cero o negativo; se conserva la disponibilidad real y el alcance por dominio. Reemplaza la restricción de 5.00.301 para MCN. Contrato en [Catálogo SQL MCN](mcn_catalog_sql.md).
+
+Antecedente backend 5.00.301: MCN reactiva Consulta_sql 195 por decisión del negocio, sólo con stock. Una respuesta vacía muestra “Producto sin stock o no disponible” sin precio ni error técnico; la API no distingue inexistencia de falta de stock. Se conserva LP1, caché por origen, lectores y accesos. Contrato en [Catálogo SQL MCN](mcn_catalog_sql.md).
 
 Backend 5.00.300: MCN migra consultas de producto a Manager `Api_Consultas_Generales/Consulta_sql`, consulta 195. Contrato y operación en [Catálogo SQL MCN](mcn_catalog_sql.md). Conserva lista de precios configurada y lector local sin IA.
 
