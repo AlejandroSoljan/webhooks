@@ -1000,6 +1000,11 @@ function outputVideo(row) {
   };
 }
 
+function findHelpVideoByVimeoId(rows, vimeoId, version) {
+  return rows.find(row => row.vimeoId === vimeoId &&
+    versionApplies(version, row.versionFrom, row.versionTo));
+}
+
 // Respuesta pública compacta del API.
 // Internamente se conservan todos los datos para logs, cache y Control de Tokens.
 function compactHelpApiResponse({ dateInfo, responseBody, intelligent = false } = {}) {
@@ -1806,15 +1811,19 @@ async function handleHelpQuery(req, res) {
   
   const windowName = clean(requestField(req, 'ventana', 'window'), 300);
   const query = clean(requestField(req, 'consulta', 'query', 'pregunta'), 4000);
+  const rawVimeoId = requestField(req, 'vimeo_id');
+  const vimeoId = typeof rawVimeoId === 'string' || Number.isSafeInteger(rawVimeoId)
+    ? String(rawVimeoId).trim() : null;
   const version = clean(requestField(req, 'version', 'versión'), 80);
   // Dominio informado por Manager/cliente. NO define el tenant Asisto que
   // habilita/paga la herramienta; ese tenant se resuelve por "agente".
   const requestDomain = clean(requestField(req, 'dominio', 'domain', 'tenant', 'tenantId'), 120).toUpperCase();
   const user = clean(requestField(req, 'usuario', 'user', 'username'), 200);
 
-  // Sin consulta se mantiene el contrato histórico: ventana obligatoria.
-  // Con consulta, ventana es opcional y actúa como contexto prioritario.
-  if (!query && !windowName) return res.status(400).json({ ok: false, error: 'ventana_required' });
+  if (vimeoId === null || (vimeoId && !/^[1-9][0-9]{0,19}$/.test(vimeoId))) {
+    return res.status(400).json({ ok: false, error: 'vimeo_id_invalid' });
+  }
+  if (!vimeoId && !query && !windowName) return res.status(400).json({ ok: false, error: 'ventana_required' });
   if (!version) return res.status(400).json({ ok: false, error: 'version_required' });
   if (!requestDomain) return res.status(400).json({ ok: false, error: 'dominio_required' });
   if (!user) return res.status(400).json({ ok: false, error: 'usuario_required' });
@@ -1836,7 +1845,7 @@ async function handleHelpQuery(req, res) {
       return res.json(compactHelpApiResponse({
         dateInfo,
         responseBody: { respuesta: 'N', videos: [] },
-        intelligent: !!query
+        intelligent: !vimeoId && !!query
       }));
     }
 
@@ -1851,6 +1860,14 @@ async function handleHelpQuery(req, res) {
     });
 
     source = await loadHelpSource(cfg);
+    if (vimeoId) {
+      const video = findHelpVideoByVimeoId(source.rows, vimeoId, version);
+      res.set('Cache-Control', 'no-store');
+      return res.json(compactHelpApiResponse({
+        dateInfo,
+        responseBody: { respuesta: video ? 'S' : 'N', videos: video ? [outputVideo(video)] : [] }
+      }));
+    }
     const eligible = source.rows.filter(r =>
       hasUsableVimeoId(r.vimeoId) &&
       r.appliesTo &&
@@ -2376,6 +2393,7 @@ module.exports = {
   orderRowsByVimeoIds,
   sortVideos,
   versionApplies,
+  findHelpVideoByVimeoId,
   technicalWindowsFromRule,
   obviousNaturalCategoryApplies,
   intelligentQueryRowScore,

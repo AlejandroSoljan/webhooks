@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 
 const {
   normalizeCover,
+  findHelpVideoByVimeoId,
+  executeHelpQueryInternal,
   matrixToHelpRows,
   hasUsableVimeoId,
   hasUsefulHelpDescription,
@@ -12,6 +14,26 @@ const {
   orderRowsByVimeoIds,
   sortVideos
 } = require('../help_tool');
+
+test('la consulta directa usa ID exacto y admite videos sin ventana aplicable', () => {
+  const older = { vimeoId: '123', versionTo: '4.9' };
+  const matching = { vimeoId: '123', versionFrom: '5.0', appliesTo: '' };
+  const rows = [{ vimeoId: '1234' }, older, matching];
+  assert.equal(findHelpVideoByVimeoId(rows, '123', '5.0'), matching);
+  assert.equal(findHelpVideoByVimeoId(rows, '123', '4.9'), older);
+  assert.equal(findHelpVideoByVimeoId(rows, '12', '5.0'), undefined);
+});
+
+test('vimeo_id permite omitir ventana y conserva la validación de versión', async () => {
+  for (const vimeo_id of ['12/34', '0', ['123'], 9007199254740992]) {
+    const result = await executeHelpQueryInternal({ vimeo_id });
+    assert.equal(result.statusCode, 400);
+    assert.equal(result.body.error, 'vimeo_id_invalid');
+  }
+  const result = await executeHelpQueryInternal({ vimeo_id: '123' });
+  assert.equal(result.body.error, 'version_required');
+  assert.equal((await executeHelpQueryInternal()).body.error, 'ventana_required');
+});
 
 test('normalizeCover corrige una coma usada como separador de extension', () => {
   assert.equal(

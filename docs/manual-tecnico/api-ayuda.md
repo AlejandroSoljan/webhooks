@@ -55,6 +55,14 @@ Persistencia: colección `help_playlists`, UUID en `_id`, `tenantId` del dueño,
 
 Verificación: `node --test tests/help_playlists.test.js tests/help_tool.test.js` (10 pruebas aprobadas con Node 24 y almacenamiento simulado, sin datos productivos). Cubre alta/consulta, orden/repetidos, IDs únicos, listado/paginación, campos inválidos, autenticación real del montaje, servicio deshabilitado, aislamiento de dueño/agente y errores de persistencia. Pendiente: integración y despliegue; no se verificó MongoDB ni AWS productivos.
 
+## Consulta directa por ID de Vimeo
+
+`GET /api/ext/ayuda?agente=MANAGER&version=5.09&dominio=MSM&usuario=usuario_prueba&vimeo_id=123456789`
+
+También admite POST con los mismos campos en JSON y el alias `/api/ext/help`. Usa la misma clave, habilitación del agente y catálogo que la consulta existente. `version`, `dominio` y `usuario` siguen siendo obligatorios. Con `vimeo_id`, se ignoran `ventana` y `consulta`. La búsqueda verifica coincidencia exacta del ID y compatibilidad de versión. Puede devolver un video sin ventana configurada y no usa IA.
+
+Devuelve HTTP 200 con `respuesta: "S"` y un solo objeto de video en `vimeo_ids` si encuentra una coincidencia. Si no la encuentra, devuelve `respuesta: "N"` y `vimeo_ids: []`. Un ID inválido devuelve HTTP 400 con `error: "vimeo_id_invalid"`. Enviar de 1 a 20 dígitos, sin cero inicial. Preferir texto para conservar todos los dígitos.
+
 ## Consulta contextual existente
 
 Los endpoints `GET/POST /api/ext/help` y `/api/ext/ayuda` reciben `agente`, `ventana`, `version`, `dominio` y `usuario`.
