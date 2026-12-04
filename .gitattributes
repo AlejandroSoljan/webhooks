@@ -1,0 +1,2 @@
+deploy/turnero/release-mcn-all-stock.sh text eol=lf
+deploy/turnero/patch-mcn-all-stock.cjs text eol=lf
