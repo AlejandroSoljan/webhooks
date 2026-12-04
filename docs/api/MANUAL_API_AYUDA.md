@@ -3,10 +3,11 @@
 
 ## 1. Descripción
 
-La API devuelve contenido de asistencia asociado a una versión de Manager, un dominio y un usuario. Tiene dos modos:
+La API devuelve contenido de asistencia asociado a una versión de Manager, un dominio y un usuario.
 
 - **Consulta inteligente:** recibe una pregunta y devuelve una respuesta breve con videos relacionados.
 - **Ayuda contextual:** recibe el nombre técnico de una ventana y devuelve los videos aplicables.
+- **Búsqueda por ID de Vimeo:** devuelve un video del catálogo del agente por coincidencia exacta, sin IA.
 
 URL principal:
 
@@ -41,7 +42,8 @@ Pueden enviarse como JSON mediante `POST` o en la cadena de consulta mediante `G
 | Parámetro | Obligatorio | Máximo | Descripción |
 |---|---:|---:|---|
 | `agente` | No | — | Agente de ayuda. Predeterminado: `MANAGER`. |
-| `ventana` | Condicional | 300 | Nombre técnico de la ventana. Es obligatorio si no se envía `consulta`; con `consulta` es contexto opcional. |
+| `ventana` | Condicional | 300 | Nombre técnico de la ventana. Es obligatorio si no se envía `consulta` ni `vimeo_id`. |
+| `vimeo_id` | No | 20 | ID numérico positivo de Vimeo sin ceros iniciales. En JSON, enviarlo preferentemente como texto. Tiene prioridad sobre `ventana` y `consulta`. |
 | `consulta` | No | 4000 | Pregunta en lenguaje natural. Activa el modo inteligente. |
 | `version` | Sí | 80 | Versión de Manager utilizada para filtrar contenido. |
 | `dominio` | Sí | 120 | Dominio que origina la consulta. Se normaliza a mayúsculas. |
