@@ -95,9 +95,9 @@ function load(api, overrides = {}) {
     require: name => name === './product_insights' ? {trackLookup(){}} : name === './logic' ? {} : name === './db' ? { getDb: async () => db } : name === './monetization_engine' ? { recordMonetizationEvent: async () => ({ recorded: true }) } : name === 'axios' ? api : realRequire(name) };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), sandbox, { filename: file });
   sandbox.module.exports.mountQrProductWeb({ get: (route, handler) => routes.set(route, handler), post() {} });
-  async function request(code) {
+  async function request(code, tenant = 'A') {
     const res = { statusCode: 200, setHeader() {}, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
-    await routes.get('/api/ext/qr/product')({ query: { tenant: 'A', codigo: code } }, res);
+    await routes.get('/api/ext/qr/product')({ query: { tenant, codigo: code } }, res);
     return res;
   }
   return { ...f, request, config, routes };
@@ -132,6 +132,81 @@ test('SQL no muestra precio de un artículo sin stock y devuelve un aviso claro'
  const f=load(async()=>({status:200,data:[{codigo:'5140062-86',codbarra:'420200103',descripcion:'Mordaza',precio_lp1:3199,stock:0,activo:'S'}]}),sqlConfig);
  const response=await f.request('420200103');assert.equal(response.statusCode,404);assert.equal(response.body.error,'product_unavailable');assert.match(response.body.detail,/sin stock o no disponible/);assert.equal(response.body.product,undefined);
 });
+for (const stock of [2, 0, -3]) {
+  for (const firstLookup of ['SKU', 'BARRA']) {
+    test(`SQL MCN muestra stock ${stock} por ${firstLookup} y conserva la ficha en caché`, async () => {
+      const row = { codigo: 'SYN-STOCK', codbarra: '7700000000002', descripcion: 'Artículo sintético', precio_lp1: 125.5, stock, activo: 'S' };
+      const firstCode = firstLookup === 'SKU' ? row.codigo : row.codbarra;
+      const cachedCode = firstLookup === 'SKU' ? row.codbarra : row.codigo;
+      let calls = 0;
+      const f = load(async options => {
+        calls++;
+        assert.equal(new URL(options.url).searchParams.get('filtros'), `tipo:${firstLookup};busqueda:${firstCode}`);
+        return { status: 200, data: [row] };
+      }, sqlConfig);
+      for (const code of [firstCode, cachedCode, firstCode]) {
+        const response = await f.request(code, 'MCN');
+        assert.equal(response.statusCode, 200);
+        assert.equal(response.body.tenant, 'MCN');
+        assert.equal(response.body.product.code, row.codigo);
+        assert.equal(response.body.product.description, row.descripcion);
+        assert.equal(response.body.product.price, row.precio_lp1);
+        assert.equal(response.body.product.available, stock > 0);
+      }
+      assert.equal(calls, 1);
+      assert.equal(f.rows.length, 1);
+      assert.equal(f.rows[0].tenantId, 'MCN');
+      assert.equal(f.rows[0].raw.Stock, stock);
+    });
+  }
+}
+
+test('SQL MCN vacío sigue devolviendo artículo inexistente sin inventar ficha', async () => {
+  const f = load(async () => ({ status: 200, data: [] }), sqlConfig);
+  const response = await f.request('SYN-MISSING', 'MCN');
+  assert.equal(response.statusCode, 404);
+  assert.equal(response.body.error, 'product_not_found');
+  assert.equal(response.body.product, undefined);
+  assert.equal(f.rows.length, 0);
+});
+
+test('la política y caché MCN sin stock no habilitan artículos sin stock en otro tenant', async () => {
+  let calls = 0;
+  const f = load(async () => {
+    calls++;
+    return { status: 200, data: [{ codigo: 'SYN-ISOLATION', descripcion: 'Artículo sintético', precio_lp1: 20, stock: -3, activo: 'S' }] };
+  }, sqlConfig);
+  assert.equal((await f.request('SYN-ISOLATION', 'MCN')).statusCode, 200);
+  const other = await f.request('SYN-ISOLATION', 'A');
+  assert.equal(other.statusCode, 404);
+  assert.equal(other.body.error, 'product_unavailable');
+  assert.equal(other.body.product, undefined);
+  assert.equal(calls, 2);
+  assert.equal(f.rows.length, 1);
+  assert.equal(f.rows[0].tenantId, 'MCN');
+  assert.equal((await f.request('SYN-ISOLATION', 'MCN')).statusCode, 200);
+  assert.equal(calls, 2);
+});
+
+test('las alternativas SQL de MCN incluyen cero y negativos y excluyen inactivos', async () => {
+  const rows = [
+    { codigo: 'SYN-CURRENT', descripcion: 'Taladro sintético', precio_lp1: 100, stock: 0, puntaje: 1000, activo: 'S' },
+    { codigo: 'SYN-ZERO', descripcion: 'Taladro alternativo', precio_lp1: 90, stock: 0, puntaje: 900, activo: 'S' },
+    { codigo: 'SYN-NEGATIVE', descripcion: 'Taladro alternativo', precio_lp1: 80, stock: -3, puntaje: 800, activo: 'S' },
+    { codigo: 'SYN-INACTIVE', descripcion: 'Taladro inactivo', precio_lp1: 70, stock: 2, puntaje: 950, activo: 'N' },
+  ];
+  const f = load(async options => {
+    const filter = new URL(options.url).searchParams.get('filtros');
+    return { status: 200, data: filter.startsWith('tipo:SKU;') ? [rows[0]] : rows };
+  }, sqlConfig);
+  const res = { statusCode: 200, setHeader() {}, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
+  await f.routes.get('/api/ext/qr/alternatives')({ query: { tenant: 'MCN', codigo: 'SYN-CURRENT' }, headers: {}, socket: {} }, res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(Array.from(res.body.alternatives, item => item.code), ['SYN-ZERO', 'SYN-NEGATIVE']);
+  assert.deepEqual(Array.from(res.body.alternatives, item => item.price), [90, 80]);
+  assert.ok(res.body.alternatives.every(item => item.available === false));
+});
+
 test('SQL JSON textual se procesa aunque Axios no haya transformado la respuesta',async()=>{
  const f=load(async()=>({status:200,data:JSON.stringify([{codigo:'PROM-52G',descripcion:'Motosierra',precio_lp1:101519,puntaje:1000,stock:1}])}),sqlConfig);
  assert.equal((await f.request('PROM-52G')).body.product.price,101519);

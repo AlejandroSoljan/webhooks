@@ -86,7 +86,7 @@ async function fetchQrProduct(cfg, tenant, code) {
   if (!codigo) throw Object.assign(new Error('codigo_required'), { statusCode: 400 });
   try { return await productCatalog.get(cfg, tenant, codigo); }
   catch (error) {
-    if (isManagerSql(cfg.apiUrl) && error?.message === 'product_not_found') throw unavailableProductError();
+    if (isManagerSql(cfg.apiUrl) && !cfg.includeOutOfStock && error?.message === 'product_not_found') throw unavailableProductError();
     throw error;
   }
 }
@@ -372,6 +372,8 @@ async function loadQrConfig(db, tenant) {
   const method = String(doc.qr_api_method || 'GET').trim().toUpperCase() === 'POST' ? 'POST' : 'GET';
   const webContext = String(doc.qr_ai_web_search_context_size || 'low').trim().toLowerCase();
   return {
+    // MCN displays existing articles regardless of quantity; availability stays truthful.
+    includeOutOfStock: safeTenant(tenant) === 'MCN',
     enabled: boolValue(doc.qr_enabled, false),
     pageTitle: clean(doc.qr_page_title || 'Información del producto', 120),
     pageSubtitle: clean(doc.qr_page_subtitle || 'Consultá precio, disponibilidad y más información.', 220),
@@ -582,7 +584,7 @@ function normalizeQrProduct(raw, cfg) {
   }
   const priceRaw = firstDefined(raw, [cfg.fieldPrice, 'Precio', 'precio', 'Precio_Lp1', 'price']);
   const stockRaw = firstDefined(raw, [cfg.fieldStock, 'Stock', 'stock', 'disponible', 'availability']);
-  if (isManagerSql(cfg.apiUrl) && parseStock(stockRaw) !== true) throw unavailableProductError();
+  if (isManagerSql(cfg.apiUrl) && !cfg.includeOutOfStock && parseStock(stockRaw) !== true) throw unavailableProductError();
   const image = cfg.fieldImage
     ? firstDefined(raw, [cfg.fieldImage, 'Imagen', 'imagen', 'image', 'imageUrl', 'url_imagen'])
     : firstDefined(raw, ['Imagen', 'imagen', 'image', 'imageUrl', 'url_imagen']);
