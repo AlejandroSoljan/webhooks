@@ -10,6 +10,23 @@ Sólo un error estructurado Firebase `UNREGISTERED` retira un token del listado 
 
 Verificación: `node --test tests/notification_devices*.test.js` cubre agrupación transitiva, aislamiento de dominios, modelos iguales con identidades diferentes, selección de alias anteriores, envío único y ausencia de tokens en la respuesta pública. Los envíos de las pruebas usan Firebase simulado, nunca clientes reales.
 
+## Tablero de uso por dominio
+
+En **App del comercio → Notificaciones App → Resumen**, elegí el dominio y el período. El tablero abre en el mes en curso y ofrece Hoy, Últimos 7 días y fechas personalizadas de hasta 366 días. Un solo día se grafica por hora argentina. El selector del gráfico permite explorar sesiones, altas y resultados de notificaciones y desplegar sus valores en una tabla.
+
+| Indicador | Cómo interpretarlo |
+| --- | --- |
+| Celulares nuevos | Grupos de app cuya primera fecha conocida de registro cae en el período. La fecha corresponde al alta en Asisto. Una reinstalación vinculada conserva el alta anterior. Se omiten grupos sin fecha conocida y registros exclusivos del navegador. |
+| Celulares activos | Grupos con al menos un evento de actividad en el período entre todos sus identificadores. Los indicadores históricos incluyen fichas archivadas. |
+| Sesiones | Eventos de inicio de sesión de uso (`app_open`). Una sesión puede incluir varias acciones. |
+| Uso por función | Cantidad de eventos medidos por función, ordenados de mayor a menor. Abrir el escáner registra el inicio del escáner. La lista depende de los eventos informados por la versión de la app. |
+| Aceptadas y fallidas | Resultados por destinatario de los envíos creados en el período. Firebase informa si aceptó el envío. |
+| Aperturas | Toques registrados por la app en avisos con seguimiento, según la fecha del toque. Pueden corresponder a un envío anterior. La lectura del contenido carece de medición. |
+
+**Últimas altas** abre la ficha de cualquiera de las cinco altas más recientes del período. En **Dispositivos**, el filtro de altas recientes usa los últimos siete días móviles. La tabla incluye primera alta, última actividad, sesiones y aperturas en siete días. El registro de eventos recientes también usa siete días. Los indicadores actuales de esa pestaña consideran fichas de app sin archivar.
+
+El resumen usa el GET autenticado `/api/customer-notifications/:tenant/center/summary?from=AAAA-MM-DD&to=AAAA-MM-DD`. Conserva `summary`, `hour` y `series[].counts`; cada intervalo agrega `registered`, `accepted` y `failed`. `latestRegistrations` devuelve hasta cinco objetos con `installId`, `name` y `at` para abrir las fichas. Los días son inclusivos en Argentina. Las consultas se limitan al dominio autorizado y usan las colecciones existentes. La actividad individual tiene retención de un año. La ausencia de eventos en una versión sin instrumentación se refleja como ausencia de medición en el período. Pruebas de API y de interfaz con datos sintéticos en `tests/app_activity_dashboard.test.js`.
+
 ## Operación confirmada el 1/11/2026
 
 Auditado AWS `ip-172-26-0-152`, Mongo `Cluster0` en `127.0.0.1`. MCN tenía 67 registros y 22 OnePlus con identificadores y tokens distintos; el usuario confirmó expresamente que los 22 eran un mismo teléfono de prueba. Se vincularon mediante `notificationGroupId=verified-mcn-oneplus-20261101`. La validación Firebase revisó 31 tokens: 27 aceptados y cuatro UNREGISTERED. Se marcaron sólo esos cuatro tras volver a comparar el hash actual; no se enviaron notificaciones reales.
