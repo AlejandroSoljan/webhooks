@@ -1,2 +1,4 @@
 deploy/turnero/release-mcn-all-stock.sh text eol=lf
 deploy/turnero/patch-mcn-all-stock.cjs text eol=lf
+deploy/lightsail/test-wweb-agent-gzip.sh text eol=lf
+deploy/lightsail/wweb-agent-db.conf text eol=lf
