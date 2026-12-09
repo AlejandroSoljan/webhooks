@@ -1,3 +1,5 @@
+2026-12-09 | AWS 5.00.360 + Ayuda MSM | GET individual de playlists admite incluir_detalle=true y versión opcional. Conserva orden y repetidos, devuelve el ID si falta la ficha y mantiene la respuesta anterior por defecto. Una lectura de catálogo con caché sólo al pedir detalle. Sin IA, migraciones ni cambios de configuración. Pruebas HTTP Node 24 de contrato, catálogo, permisos y aislamiento. Referencia Git codex/ayuda-playlist-detalle.
+
 2026-12-09 | AWS 5.00.360 + Ayuda MSM | Restringe vimeo_id al JSON de POST. Sustituye la consulta por ID mediante GET. Sin migraciones. Pruebas HTTP Node 24; referencia codex/ayuda-video-id. Publicacion acotada AWS.
 
 2026-12-09 | Base AWS activa + consulta Vimeo MSM | Agrega consulta exacta por vimeo_id solo para solicitudes MSM con agente de MSM. Sin IA ni migraciones. 12 pruebas focalizadas Node 24. Referencia: codex/ayuda-vimeo-solo-msm. Publicacion acotada AWS pendiente.

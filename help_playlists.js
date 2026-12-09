@@ -10,7 +10,7 @@ function publicPlaylist(playlist) {
 }
 
 // Uses the same integration credential and agent ownership as the Help API.
-function mountHelpPlaylists(app, { json, requireAccess, resolveOwner, getDb }) {
+function mountHelpPlaylists(app, { json, requireAccess, resolveOwner, getDb, loadPlaylistVideos }) {
   async function handle(req, res, create, mutation) {
     res.set('Cache-Control', 'no-store');
     const edit = mutation === 'edit';
@@ -87,7 +87,12 @@ function mountHelpPlaylists(app, { json, requireAccess, resolveOwner, getDb }) {
         if ((await collection.deleteOne(filter)).deletedCount) return res.status(204).end();
       } else playlist = await collection.findOne(filter);
       if (!playlist) return res.status(404).json({ ok: false, error: 'playlist_not_found' });
-      return res.status(create ? 201 : 200).json({ ok: true, ...publicPlaylist(playlist) });
+      const result = publicPlaylist(playlist);
+      if (req.method === 'GET' && input.incluir_detalle === 'true' && owner.domain === 'MSM') {
+        const version = typeof input.version === 'string' ? input.version.trim().slice(0, 80) : '';
+        result.vimeo_ids = await loadPlaylistVideos(agente, playlist.vimeo_ids, version);
+      }
+      return res.status(create ? 201 : 200).json({ ok: true, ...result });
     } catch {
       return res.status(500).json({ ok: false, error: 'playlist_internal_error' });
     }

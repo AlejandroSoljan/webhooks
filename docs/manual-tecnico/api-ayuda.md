@@ -1,8 +1,8 @@
 # API de Ayuda
 
-## Playlists persistentes (implementación 19/11/2026, pendiente de publicación)
+## Playlists persistentes
 
-La integración permite crear, recuperar y listar playlists sin IA ni lectura de Google Sheets/Vimeo. Reutiliza la clave global del servicio Ayuda en `X-API-Key`, `X-Asisto-Key` o `Authorization: Bearer`. En estas rutas enviar la clave en encabezados, nunca en el cuerpo o URL. Es una API servidor a servidor: la clave de integración habilita todos los agentes, no representa una credencial de usuario ni una clave limitada a un tenant.
+La integración permite crear, consultar, listar, editar y borrar playlists sin IA. Sólo la consulta con detalle de videos lee el catálogo de Ayuda. Reutiliza la clave global del servicio Ayuda en `X-API-Key`, `X-Asisto-Key` o `Authorization: Bearer`. En estas rutas enviar la clave en encabezados, nunca en el cuerpo o URL. Es una API servidor a servidor: la clave de integración habilita todos los agentes, no representa una credencial de usuario ni una clave limitada a un tenant.
 
 `agente` es opcional (predeterminado `MANAGER`) y se normaliza a mayúsculas. El dueño se obtiene de la configuración de Ayuda existente (MANAGER corresponde a MSM según configuración); el cliente no puede elegir el dueño enviando `tenantId` o `dominio`. Cada escritura y lectura usa el dueño resuelto y el agente. Una playlist de otro dueño/agente devuelve 404 y no aparece en el listado. La habilitación se verifica en cada solicitud. No requiere `version`, `ventana`, `consulta` ni `usuario`.
 
@@ -33,7 +33,7 @@ Ejemplo de cuerpo de alta (IDs sintéticos):
 
 `nombre` y `descripcion` son textos obligatorios no vacíos, de hasta 200 y 4000 caracteres respectivamente. `vimeo_ids` debe contener entre 1 y 500 strings numéricos positivos de hasta 20 dígitos, sin espacios ni ceros iniciales. No enviar números JSON: los IDs son strings. El orden y los repetidos se conservan exactamente; no se verifica existencia, visibilidad ni disponibilidad en Vimeo. El cuerpo está limitado a 128 KB.
 
-Alta y consulta individual devuelven:
+Alta y consulta individual sin detalle devuelven el siguiente formato.
 
 ```json
 {
@@ -47,13 +47,30 @@ Alta y consulta individual devuelven:
 }
 ```
 
+### Detalle opcional de videos de MSM
+
+`GET /api/ext/ayuda/playlists/:id?agente=MANAGER&incluir_detalle=true` requiere la misma clave de Ayuda en `X-API-Key`. Sólo el valor literal `true`, una sola vez, activa el detalle en la consulta individual de una playlist cuyo agente pertenece a MSM. Si se omite, está vacío, se repite o tiene otro valor, se conservan los IDs de texto. Los demás dominios, el listado y las escrituras conservan la respuesta original.
+
+El campo `vimeo_ids` contiene entonces objetos con los mismos campos públicos de `POST /api/ext/ayuda`. Se conserva cada posición, incluso si un ID está repetido. Se usa la primera fila del catálogo del agente que coincide con el ID exacto. El parámetro opcional `version` permite seleccionar la primera coincidencia compatible, como en la consulta directa. Sin versión se busca en todo el catálogo. Si un video no tiene coincidencia se devuelve sólo su ID dentro del objeto.
+
+```json
+{
+  "vimeo_ids": [
+    {"vimeo_id":"300","tipo":"Instructivo","titulo":"Primeros pasos","caratula":"inicio.jpg","importancia":1,"descripcion":"Cómo empezar"},
+    {"vimeo_id":"100"}
+  ]
+}
+```
+
+El ejemplo muestra sólo el campo que cambia. Se consulta el catálogo de Ayuda una vez por playlist, con la caché del agente, sin IA ni solicitudes a Vimeo. Si el catálogo falla, la consulta detallada devuelve HTTP 500 (`playlist_internal_error`). La consulta sin detalle sigue disponible. No requiere migración ni configuración adicional.
+
 Listado: `{ "ok": true, "playlists": [...], "limit": 100, "offset": 0, "has_more": false }`. Cada elemento contiene los mismos campos de playlist sin `ok`. Orden: creación descendente y, en empates, ID descendente. `limit`: 1–100 (default 100); `offset`: 0–10000 (default 0). Si `has_more` es true, sumar `limit` a `offset`. Un servicio habilitado sin playlists devuelve una lista vacía. La paginación no es una fotografía: altas concurrentes pueden desplazar posiciones.
 
 Errores JSON: 400 (`agente_invalid`, `nombre_invalid`, `descripcion_invalid`, `vimeo_ids_invalid`, `playlist_id_invalid`, `limit_invalid`, `offset_invalid`), 401 (`unauthorized`), 403 (`help_disabled`), 404 (`playlist_not_found`), 500 (`playlist_internal_error`, sin detalles internos). JSON malformado y cuerpos excesivos usan los errores 400/413 del parser Express. Respuestas del handler con `Cache-Control: no-store`.
 
 Persistencia: colección `help_playlists`, UUID en `_id`, `tenantId` del dueño, agente, datos y fecha UTC. Mongo garantiza unicidad por `_id`; el primer alta crea el índice `{tenantId:1, agente:1, creada_en:-1, _id:-1}` para el listado. No hay caducidad automática, migración de documentos ni variables nuevas. Incorporar la colección al alcance habitual de respaldo. Requiere desplegar el backend; no modifica playlists de Vimeo. Cada POST crea una playlist nueva, incluso con el mismo contenido: ante un timeout no reintentar ciegamente; consultar el listado.
 
-Verificación: `node --test tests/help_playlists.test.js tests/help_tool.test.js` (10 pruebas aprobadas con Node 24 y almacenamiento simulado, sin datos productivos). Cubre alta/consulta, orden/repetidos, IDs únicos, listado/paginación, campos inválidos, autenticación real del montaje, servicio deshabilitado, aislamiento de dueño/agente y errores de persistencia. Pendiente: integración y despliegue; no se verificó MongoDB ni AWS productivos.
+Para verificar el contrato con Node 24, ejecutar `node --test tests/help_playlists.test.js tests/help_playlist_detail.test.js tests/help_tool.test.js`. Las pruebas usan almacenamiento y catálogo simulados. Cubren las operaciones de playlists, paginación, detalle opcional, paridad con el POST, IDs repetidos o ausentes, autenticación, aislamiento y fallas de la fuente.
 
 ## Consulta directa por ID de Vimeo
 
