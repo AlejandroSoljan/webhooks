@@ -1005,6 +1005,21 @@ function findHelpVideoByVimeoId(rows, vimeoId, version) {
     versionApplies(version, row.versionFrom, row.versionTo));
 }
 
+async function loadPlaylistVideos(agent, ids, version) {
+  const cfg = await loadHelpConfig(agent);
+  const { rows } = await loadHelpSource(cfg);
+  const pending = new Set(ids);
+  const videos = new Map();
+  for (const row of rows) {
+    if (!pending.has(row.vimeoId)) continue;
+    if (version && !versionApplies(version, row.versionFrom, row.versionTo)) continue;
+    videos.set(row.vimeoId, outputVideo(row));
+    pending.delete(row.vimeoId);
+    if (!pending.size) break;
+  }
+  return ids.map(vimeo_id => videos.get(vimeo_id) || { vimeo_id });
+}
+
 // Respuesta pública compacta del API.
 // Internamente se conservan todos los datos para logs, cache y Control de Tokens.
 function compactHelpApiResponse({ dateInfo, responseBody, intelligent = false } = {}) {
@@ -2345,7 +2360,7 @@ function mountHelpTool(app) {
 
   // Alias inglés y español para facilitar integración con Manager.
   mountHelpPlaylists(app, { json, requireAccess: requireHelpExternalAccess,
-    resolveOwner: resolveHelpDomainByAgent, getDb });
+    resolveOwner: resolveHelpDomainByAgent, getDb, loadPlaylistVideos });
   app.get('/api/ext/help', requireHelpExternalAccess, handleHelpQuery);
   app.post('/api/ext/help', json, requireHelpExternalAccess, handleHelpQuery);
   app.get('/api/ext/ayuda', requireHelpExternalAccess, handleHelpQuery);
