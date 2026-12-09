@@ -182,6 +182,8 @@ Probar acceso autorizado y rechazo desde otra cuenta. No compartir la cookie de 
 
 ## 5. WhatsApp y mensajes por API
 
+En Lightsail, los virtual hosts HTTPS de Asisto pueden incluir `deploy/lightsail/wweb-agent-db.conf` a nivel de servidor. La ubicación exacta `/api/ext/wweb/agent/db` conserva el proxy productivo y negocia gzip para JSON desde 1024 bytes. Instalar el archivo en `/etc/nginx/snippets/`, incluirlo en cada servidor TLS, validar con `nginx -t` y recargar nginx. Para revertir, retirar el include, validar y recargar. Verificar `/healthz`, el rechazo de una petición de agente sin credenciales y la diferencia entre bytes lógicos de WWEB_AGENT_TRAFFIC y bytes enviados por nginx. El agente 4.05.53 espacia el sondeo en reposo y los barridos de recuperación. Validar su versión reportada por instalación.
+
 ### Elegir transporte
 
 Meta Cloud API recibe la validación GET y los eventos POST en `/webhook`; el runtime identifica el canal por `phone_number_id`. WhatsApp Web depende del proceso conectado al teléfono. No son intercambiables por cambiar únicamente una URL.
