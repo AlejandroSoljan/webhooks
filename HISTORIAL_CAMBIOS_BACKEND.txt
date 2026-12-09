@@ -1,3 +1,5 @@
+2026-12-09 | AWS 5.00.360 + Ayuda MSM | Restringe vimeo_id al JSON de POST. Sustituye la consulta por ID mediante GET. Sin migraciones. Pruebas HTTP Node 24; referencia codex/ayuda-video-id. Publicacion acotada AWS.
+
 2026-12-09 | Base AWS activa + consulta Vimeo MSM | Agrega consulta exacta por vimeo_id solo para solicitudes MSM con agente de MSM. Sin IA ni migraciones. 12 pruebas focalizadas Node 24. Referencia: codex/ayuda-vimeo-solo-msm. Publicacion acotada AWS pendiente.
 
 2026-12-08 | v5.00.359 + compresión del agente de WhatsApp | Configuración de nginx específica para POST /api/ext/wweb/agent/db. Negocia gzip para JSON de al menos 1 KiB en los dos dominios centrales. Mantiene proxy, autenticación y cuerpo original para clientes sin gzip. Afecta la transferencia AWS y requiere recarga de nginx. Prueba aislada del snippet en Lightsail con origen sintético, igualdad binaria y negociación con Via. Referencia: codex/compresion-agente. El cambio de sondeo se distribuye por separado, agente v4.05.53.

@@ -1811,7 +1811,7 @@ async function handleHelpQuery(req, res) {
   
   const windowName = clean(requestField(req, 'ventana', 'window'), 300);
   const query = clean(requestField(req, 'consulta', 'query', 'pregunta'), 4000);
-  const rawVimeoId = requestField(req, 'vimeo_id');
+  const rawVimeoId = req.method === 'POST' ? requestField({ body: req.body }, 'vimeo_id') : '';
   const vimeoId = typeof rawVimeoId === 'string' || Number.isSafeInteger(rawVimeoId)
     ? String(rawVimeoId).trim() : null;
   const version = clean(requestField(req, 'version', 'versión'), 80);
@@ -2257,7 +2257,7 @@ async function executeHelpQueryInternal(payload = {}) {
   return new Promise((resolve, reject) => {
     let done = false;
     let statusCode = 200;
-    const req = { body: payload, query: {}, headers: {} };
+    const req = { method: 'POST', body: payload, query: {}, headers: {} };
     const res = {
       status(code) { statusCode = Number(code || 200) || 200; return this; },
       set() { return this; },

@@ -43,7 +43,7 @@ Pueden enviarse como JSON mediante `POST` o en la cadena de consulta mediante `G
 |---|---:|---:|---|
 | `agente` | No | — | Agente de ayuda. Predeterminado: `MANAGER`. |
 | `ventana` | Condicional | 300 | Nombre técnico de la ventana. Es obligatorio si no se envía `consulta` ni `vimeo_id`. |
-| `vimeo_id` | No | 20 | ID numérico positivo de Vimeo sin ceros iniciales. En JSON, enviarlo preferentemente como texto. Tiene prioridad sobre `ventana` y `consulta`. |
+| `vimeo_id` | No | 20 | Sólo en el cuerpo JSON de POST para MSM. ID numérico positivo de Vimeo sin ceros iniciales; enviarlo como texto. Tiene prioridad sobre `ventana` y `consulta`. |
 | `consulta` | No | 4000 | Pregunta en lenguaje natural. Activa el modo inteligente. |
 | `version` | Sí | 80 | Versión de Manager utilizada para filtrar contenido. |
 | `dominio` | Sí | 120 | Dominio que origina la consulta. Se normaliza a mayúsculas. |

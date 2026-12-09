@@ -59,9 +59,9 @@ Verificación: `node --test tests/help_playlists.test.js tests/help_tool.test.js
 
 La consulta directa requiere `dominio=MSM` y un agente habilitado cuyo dueño en Asisto sea MSM. Una consulta directa fuera de ese alcance devuelve HTTP 403 con `error: "vimeo_lookup_msm_only"`. Las consultas por ventana o texto conservan sus reglas.
 
-`GET /api/ext/ayuda?agente=MANAGER&version=5.09&dominio=MSM&usuario=usuario_prueba&vimeo_id=123456789`
+`POST /api/ext/ayuda` con `{"agente":"MANAGER","version":"5.09","dominio":"MSM","usuario":"usuario_prueba","vimeo_id":"123456789"}`.
 
-También admite POST con los mismos campos en JSON y el alias `/api/ext/help`. Usa la misma clave, habilitación del agente y catálogo que la consulta existente. `version`, `dominio` y `usuario` siguen siendo obligatorios. Con `vimeo_id`, se ignoran `ventana` y `consulta`. La búsqueda verifica coincidencia exacta del ID y compatibilidad de versión. Puede devolver un video sin ventana configurada y no usa IA.
+El ID sólo se lee del cuerpo JSON de POST, también en el alias `/api/ext/help`. GET y el query string de POST ignoran `vimeo_id`. Usa la misma clave, habilitación del agente y catálogo que la consulta existente. `version`, `dominio` y `usuario` siguen siendo obligatorios. Con `vimeo_id`, se ignoran `ventana` y `consulta`. La búsqueda verifica coincidencia exacta del ID y compatibilidad de versión. Puede devolver un video sin ventana configurada y no usa IA.
 
 Devuelve HTTP 200 con `respuesta: "S"` y un solo objeto de video en `vimeo_ids` si encuentra una coincidencia. Si no la encuentra, devuelve `respuesta: "N"` y `vimeo_ids: []`. Un ID inválido devuelve HTTP 400 con `error: "vimeo_id_invalid"`. Enviar de 1 a 20 dígitos, sin cero inicial. Preferir texto para conservar todos los dígitos.
 
