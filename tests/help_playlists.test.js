@@ -146,6 +146,18 @@ test('montaje real de Ayuda exige su credencial antes de acceder a datos', async
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}`;
+  const helpHeaders = { 'X-API-Key': 'synthetic-integration-key', 'Content-Type': 'application/json' };
+  const getById = await fetch(base + '/api/ext/ayuda?vimeo_id=123', { headers: helpHeaders });
+  assert.equal(getById.status, 400);
+  assert.equal((await getById.json()).error, 'ventana_required');
+  const postWithQueryId = await fetch(base + '/api/ext/ayuda?vimeo_id=123', {
+    method: 'POST', headers: helpHeaders, body: '{}'
+  });
+  assert.equal((await postWithQueryId.json()).error, 'ventana_required');
+  const postWithBodyId = await fetch(base + '/api/ext/ayuda', {
+    method: 'POST', headers: helpHeaders, body: JSON.stringify({ vimeo_id: '123' })
+  });
+  assert.equal((await postWithBodyId.json()).error, 'version_required');
   for (const prefix of ['ayuda', 'help']) {
     for (const method of ['GET', 'POST']) {
       const url = `${base}/api/ext/${prefix}/playlists${method === 'GET' ? '/00000000-0000-4000-8000-000000000000' : ''}`;
