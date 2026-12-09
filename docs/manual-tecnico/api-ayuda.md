@@ -57,6 +57,8 @@ Verificación: `node --test tests/help_playlists.test.js tests/help_tool.test.js
 
 ## Consulta directa por ID de Vimeo
 
+La consulta directa requiere `dominio=MSM` y un agente habilitado cuyo dueño en Asisto sea MSM. Una consulta directa fuera de ese alcance devuelve HTTP 403 con `error: "vimeo_lookup_msm_only"`. Las consultas por ventana o texto conservan sus reglas.
+
 `GET /api/ext/ayuda?agente=MANAGER&version=5.09&dominio=MSM&usuario=usuario_prueba&vimeo_id=123456789`
 
 También admite POST con los mismos campos en JSON y el alias `/api/ext/help`. Usa la misma clave, habilitación del agente y catálogo que la consulta existente. `version`, `dominio` y `usuario` siguen siendo obligatorios. Con `vimeo_id`, se ignoran `ventana` y `consulta`. La búsqueda verifica coincidencia exacta del ID y compatibilidad de versión. Puede devolver un video sin ventana configurada y no usa IA.

@@ -32,6 +32,11 @@ test('vimeo_id permite omitir ventana y conserva la validación de versión', as
   }
   const result = await executeHelpQueryInternal({ vimeo_id: '123' });
   assert.equal(result.body.error, 'version_required');
+  const foreign = await executeHelpQueryInternal({
+    vimeo_id: '123', version: '5.09', dominio: 'OTRO', usuario: 'prueba'
+  });
+  assert.equal(foreign.statusCode, 403);
+  assert.equal(foreign.body.error, 'vimeo_lookup_msm_only');
   assert.equal((await executeHelpQueryInternal()).body.error, 'ventana_required');
 });
 

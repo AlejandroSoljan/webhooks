@@ -80,15 +80,15 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/api/customer-notifications/:tenant` | [deploy/patch-notification-devices.cjs:7](../../deploy/patch-notification-devices.cjs#L7) | `,", "app.post('/api/customer-notifications/:tenant',",'async function firebaseSender(){']){` |
 | GET | `/api/ext/ayuda/playlists/:id` | [help_playlists.js:97](../../help_playlists.js#L97) | `, requireAccess, (req, res) => handle(req, res, false));` |
 | GET | `/api/ext/ayuda/playlists` | [help_playlists.js:96](../../help_playlists.js#L96) | `, requireAccess, (req, res) => handle(req, res, false));` |
-| GET | `/api/ext/ayuda` | [help_tool.js:2345](../../help_tool.js#L2345) | `, requireHelpExternalAccess, handleHelpQuery);` |
+| GET | `/api/ext/ayuda` | [help_tool.js:2351](../../help_tool.js#L2351) | `, requireHelpExternalAccess, handleHelpQuery);` |
 | GET | `/api/ext/domain-status` | [endpoint.js:1514](../../endpoint.js#L1514) | `, requireDomainStatusAccess, async (req, res) => {` |
 | GET | `/api/ext/help/playlists/:id` | [help_playlists.js:102](../../help_playlists.js#L102) | `, requireAccess, (req, res) => handle(req, res, false));` |
 | GET | `/api/ext/help/playlists` | [help_playlists.js:101](../../help_playlists.js#L101) | `, requireAccess, (req, res) => handle(req, res, false));` |
-| GET | `/api/ext/help/status` | [help_tool.js:2349](../../help_tool.js#L2349) | `, requireHelpExternalAccess, async (req, res) => {` |
-| GET | `/api/ext/help` | [help_tool.js:2343](../../help_tool.js#L2343) | `, requireHelpExternalAccess, handleHelpQuery);` |
-| GET | `/api/ext/qr/alternatives` | [qr_product_web.js:1617](../../qr_product_web.js#L1617) | `, async (req, res) => {` |
-| GET | `/api/ext/qr/chat/messages` | [qr_product_web.js:1651](../../qr_product_web.js#L1651) | `, async (req, res) => {` |
-| GET | `/api/ext/qr/product` | [qr_product_web.js:1569](../../qr_product_web.js#L1569) | `, async (req, res) => {` |
+| GET | `/api/ext/help/status` | [help_tool.js:2355](../../help_tool.js#L2355) | `, requireHelpExternalAccess, async (req, res) => {` |
+| GET | `/api/ext/help` | [help_tool.js:2349](../../help_tool.js#L2349) | `, requireHelpExternalAccess, handleHelpQuery);` |
+| GET | `/api/ext/qr/alternatives` | [qr_product_web.js:1619](../../qr_product_web.js#L1619) | `, async (req, res) => {` |
+| GET | `/api/ext/qr/chat/messages` | [qr_product_web.js:1653](../../qr_product_web.js#L1653) | `, async (req, res) => {` |
+| GET | `/api/ext/qr/product` | [qr_product_web.js:1571](../../qr_product_web.js#L1571) | `, async (req, res) => {` |
 | GET | `/api/ext/qr/scanner-assets/:asset` | [qr_local_scanner.js:131](../../qr_local_scanner.js#L131) | `, (req, res) => {` |
 | GET | `/api/ext/wweb/qr-image` | [endpoint.js:1672](../../endpoint.js#L1672) | `, requireWwebExternalAccess, async (req, res) => {` |
 | GET | `/api/ext/wweb/qr` | [endpoint.js:1614](../../endpoint.js#L1614) | `, requireWwebExternalAccess, async (req, res) => {` |
@@ -193,8 +193,8 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/novedades` | [endpoint.js:1896](../../endpoint.js#L1896) | `, (_req, res) => {` |
 | GET | `/productos` | [endpoint.js:7967](../../endpoint.js#L7967) | `, async (req, res) => {` |
 | GET | `/productos` | [src/web/web_admin.routes.js:174](../../src/web/web_admin.routes.js#L174) | `, async (req, res) => {` |
-| GET | `/qr/:tenant/:codigo` | [qr_product_web.js:1518](../../qr_product_web.js#L1518) | `, async (req, res) => {` |
-| GET | `/qr/:tenant` | [qr_product_web.js:1501](../../qr_product_web.js#L1501) | `, async (req, res) => {` |
+| GET | `/qr/:tenant/:codigo` | [qr_product_web.js:1520](../../qr_product_web.js#L1520) | `, async (req, res) => {` |
+| GET | `/qr/:tenant` | [qr_product_web.js:1503](../../qr_product_web.js#L1503) | `, async (req, res) => {` |
 | GET | `/r` | [web_access_stats.js:501](../../web_access_stats.js#L501) | `, async (req, res) => {` |
 | GET | `/request/:code` | [src/support/devices.js:83](../../src/support/devices.js#L83) | `, route(async (req, s) => {` |
 | GET | `/resto/:tenant/:token` | [restaurant.js:86](../../restaurant.js#L86) | `, async (req, res) => {` |
@@ -276,13 +276,13 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | POST | `/api/customer-notifications/:tenant/center/send` | [app_center.js:49](../../app_center.js#L49) | `,guard,access,json,wrap(async(req,res)=>{` |
 | POST | `/api/customer-notifications/:tenant` | [customer_notifications.js:17](../../customer_notifications.js#L17) | `,requireAuth,notificationJson,async(req,res)=>{const t=tenant(req.params.tenant);if(!t&#124;&#124;!canUse(req,` |
 | POST | `/api/customer-notifications/:tenant` | [deploy/patch-notification-devices.cjs:7](../../deploy/patch-notification-devices.cjs#L7) | `,",'async function firebaseSender(){']){` |
-| POST | `/api/ext/ayuda/chat-web` | [help_tool.js:2323](../../help_tool.js#L2323) | `, json, async (req, res) => {` |
+| POST | `/api/ext/ayuda/chat-web` | [help_tool.js:2329](../../help_tool.js#L2329) | `, json, async (req, res) => {` |
 | POST | `/api/ext/ayuda/playlists` | [help_playlists.js:95](../../help_playlists.js#L95) | `, requireAccess, json, (req, res) => handle(req, res, true));` |
-| POST | `/api/ext/ayuda` | [help_tool.js:2346](../../help_tool.js#L2346) | `, json, requireHelpExternalAccess, handleHelpQuery);` |
+| POST | `/api/ext/ayuda` | [help_tool.js:2352](../../help_tool.js#L2352) | `, json, requireHelpExternalAccess, handleHelpQuery);` |
 | POST | `/api/ext/help/playlists` | [help_playlists.js:100](../../help_playlists.js#L100) | `, requireAccess, json, (req, res) => handle(req, res, true));` |
-| POST | `/api/ext/help` | [help_tool.js:2344](../../help_tool.js#L2344) | `, json, requireHelpExternalAccess, handleHelpQuery);` |
-| POST | `/api/ext/qr/chat` | [qr_product_web.js:1701](../../qr_product_web.js#L1701) | `, qrJson, async (req, res) => {` |
-| POST | `/api/ext/qr/photo` | [qr_product_web.js:1535](../../qr_product_web.js#L1535) | `, qrPhotoJson, async (req, res) => {` |
+| POST | `/api/ext/help` | [help_tool.js:2350](../../help_tool.js#L2350) | `, json, requireHelpExternalAccess, handleHelpQuery);` |
+| POST | `/api/ext/qr/chat` | [qr_product_web.js:1703](../../qr_product_web.js#L1703) | `, qrJson, async (req, res) => {` |
+| POST | `/api/ext/qr/photo` | [qr_product_web.js:1537](../../qr_product_web.js#L1537) | `, qrPhotoJson, async (req, res) => {` |
 | POST | `/api/ext/queue-sequence` | [queue_cloud_sync.js:84](../../queue_cloud_sync.js#L84) | `, express.json({ limit: '8kb' }), async (req, res) => {` |
 | POST | `/api/ext/queue-sync` | [queue_cloud_sync.js:96](../../queue_cloud_sync.js#L96) | `, express.json({ limit: '10mb' }), async (req, res) => {` |
 | POST | `/api/ext/wweb/agent/bootstrap` | [endpoint.js:916](../../endpoint.js#L916) | `, wwebAgentJson, async (req, res) => {` |
