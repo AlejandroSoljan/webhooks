@@ -1827,6 +1827,9 @@ async function handleHelpQuery(req, res) {
   if (!version) return res.status(400).json({ ok: false, error: 'version_required' });
   if (!requestDomain) return res.status(400).json({ ok: false, error: 'dominio_required' });
   if (!user) return res.status(400).json({ ok: false, error: 'usuario_required' });
+  if (vimeoId && requestDomain !== 'MSM') {
+    return res.status(403).json({ ok: false, error: 'vimeo_lookup_msm_only' });
+  }
 
   let ownerDomain = '';
   let usageContext = null;
@@ -1850,6 +1853,9 @@ async function handleHelpQuery(req, res) {
     }
 
     ownerDomain = owner.domain;
+    if (vimeoId && normalizeHelpDomain(ownerDomain) !== 'MSM') {
+      return res.status(403).json({ ok: false, error: 'vimeo_lookup_msm_only' });
+    }
     usageContext = buildHelpApiUsageContext({
       agent,
       domain: ownerDomain,
