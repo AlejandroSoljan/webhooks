@@ -49,7 +49,7 @@ Alta y consulta individual sin detalle devuelven el siguiente formato.
 
 ### Detalle opcional de videos de MSM
 
-`GET /api/ext/ayuda/playlists/:id?agente=MANAGER&incluir_detalle=true` requiere la misma clave de Ayuda en `X-API-Key`. Sólo el valor literal `true`, una sola vez, activa el detalle en la consulta individual de una playlist cuyo agente pertenece a MSM. Si se omite, está vacío, se repite o tiene otro valor, se conservan los IDs de texto. Los demás dominios, el listado y las escrituras conservan la respuesta original.
+`GET /api/ext/ayuda/playlists/:id?agente=MANAGER&detalle_videos=true` requiere la misma clave de Ayuda en `X-API-Key`. Sólo el valor literal `true`, una sola vez, activa el detalle en la consulta individual de una playlist cuyo agente pertenece a MSM. Si se omite, está vacío, se repite o tiene otro valor, se conservan los IDs de texto. Los demás dominios, el listado y las escrituras conservan la respuesta original.
 
 El campo `vimeo_ids` contiene entonces objetos con los mismos campos públicos de `POST /api/ext/ayuda`. Se conserva cada posición, incluso si un ID está repetido. Se usa la primera fila del catálogo del agente que coincide con el ID exacto. El parámetro opcional `version` permite seleccionar la primera coincidencia compatible, como en la consulta directa. Sin versión se busca en todo el catálogo. Si un video no tiene coincidencia se devuelve sólo su ID dentro del objeto.
 

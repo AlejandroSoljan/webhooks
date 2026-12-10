@@ -103,7 +103,7 @@ test('HTTP playlists: persistencia, orden, validaciones y aislamiento', async t 
   const defaultList = await call(path);
   assert.equal(defaultList.status, 200);
   assert.equal(defaultList.body.limit, 100);
-  assert.deepEqual((await call(path + '?incluir_detalle=true')).body, defaultList.body);
+  assert.deepEqual((await call(path + '?detalle_videos=true')).body, defaultList.body);
   assert.equal(list.status, 200);
   assert.equal(list.body.playlists.length, 1);
   assert.equal(list.body.has_more, true);
