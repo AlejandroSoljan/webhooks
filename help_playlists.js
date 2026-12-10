@@ -88,7 +88,7 @@ function mountHelpPlaylists(app, { json, requireAccess, resolveOwner, getDb, loa
       } else playlist = await collection.findOne(filter);
       if (!playlist) return res.status(404).json({ ok: false, error: 'playlist_not_found' });
       const result = publicPlaylist(playlist);
-      if (req.method === 'GET' && input.incluir_detalle === 'true' && owner.domain === 'MSM') {
+      if (req.method === 'GET' && input.detalle_videos === 'true' && owner.domain === 'MSM') {
         const version = typeof input.version === 'string' ? input.version.trim().slice(0, 80) : '';
         result.vimeo_ids = await loadPlaylistVideos(agente, playlist.vimeo_ids, version);
       }

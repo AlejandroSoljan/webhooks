@@ -55,13 +55,14 @@ test('GET de playlist MSM con detalle usa el catálogo y el formato público de 
     assert.equal(res.headers.get('cache-control'), 'no-store');
     return res.json();
   }
-  const detail = '?incluir_detalle=true';
+  const detail = '?detalle_videos=true';
   const plain = await get(item);
   assert.deepEqual(plain.vimeo_ids, ids);
-  for (const param of ['', 'false', '1', 'TRUE', 'otro', 'true&incluir_detalle=true']) {
-    assert.deepEqual(await get(item + '?incluir_detalle=' + param), plain);
+  assert.deepEqual(await get(item + '?incluir_detalle=true'), plain);
+  for (const param of ['', 'false', '1', 'TRUE', 'otro', 'true&detalle_videos=true']) {
+    assert.deepEqual(await get(item + '?detalle_videos=' + param), plain);
   }
-  assert.deepEqual(await get(item + '?incluir_detalle[x]=true'), plain);
+  assert.deepEqual(await get(item + '?detalle_videos[x]=true'), plain);
   assert.equal((await request(base + item + detail)).status, 401);
   await get(item.slice(0, -1) + '2' + detail, 404);
   assert.deepEqual((await get(item + detail + '&agente=OTHER&dominio=MSM')).vimeo_ids, ids);
