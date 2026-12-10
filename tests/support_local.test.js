@@ -39,7 +39,7 @@ test('local discovery is loopback-only and exposes device authorization only to 
 
 test('web connect detects this PC, approves under the logged-in account and blocks another account', async () => {
   const source = fs.readFileSync(require.resolve('../static/support.js'), 'utf8');
-  for (const state of ['pending', 'approved', 'other', 'denied']) {
+  for (const state of ['pending', 'scoped', 'wrongDomain', 'wrongOwner', 'accountChanged', 'approved', 'qr', 'other', 'denied']) {
     const elements = new Map(), calls = [];
     const element = id => {
       if (!elements.has(id)) elements.set(id, { textContent: '', value: '', replaceChildren() {}, append() {}, removeAttribute() {}, classList: { add() {} } });
@@ -53,10 +53,16 @@ test('web connect detects this PC, approves under the logged-in account and bloc
         let result = {};
         if (url.startsWith('http://127.0.0.1:')) {
           if (state === 'denied') throw new Error('permission denied');
-          result = state === 'pending' ? { state, code: 'ABCDEF123456' } : { state: 'approved', userId: state === 'other' ? 'u2' : 'u1', tenantId: 't1' };
+          if (['scoped', 'wrongDomain', 'wrongOwner', 'accountChanged'].includes(state)) {
+            result = { state: 'pending', expectedTenant: state === 'wrongDomain' ? 'T2' : 'T1' };
+            const headers = options.headers;
+            if (state !== 'wrongOwner' && headers['X-Asisto-Pairing-Tenant'] === result.expectedTenant && headers['X-Asisto-Pairing-User'] === 'u1') result.code = 'ABCDEF123456';
+          } else {
+            result = state === 'pending' ? { state, code: 'ABCDEF123456' } : { state: 'approved', userId: state === 'other' ? 'u2' : 'u1', tenantId: 't1' };
+          }
         } else if (url.endsWith('/status')) result = { ready: false, checks: [] };
-        else if (url.endsWith('/capabilities')) result = { userId: 'u1', tenantId: 't1' };
-        else if (url.endsWith('/session')) result = { state: 'queued' };
+        else if (url.endsWith('/capabilities')) result = { userId: 'u1', tenantId: state === 'accountChanged' && calls.filter(c => c.url === url).length > 1 ? 't2' : 't1' };
+        else if (url.endsWith('/session')) result = state === 'qr' ? { state, desired: 'connected' } : { state: 'disconnected', desired: 'disconnected' };
         return { ok: true, json: async () => result };
       },
     };
@@ -65,12 +71,13 @@ test('web connect detects this PC, approves under the logged-in account and bloc
     assert.equal(calls.some(c => c.url.startsWith('http://127.0.0.1:')), false, 'local access only on user click');
     await element('connect').onclick({ preventDefault() {} });
     const mutations = calls.filter(c => c.options.method === 'POST');
-    if (state === 'pending') {
+    if (state === 'pending' || state === 'scoped') {
+      assert.equal(mutations.length, 1, 'approval already starts WhatsApp; a second mutation would clear the QR');
       assert.equal(mutations[0].url, '/api/support/device/approve');
       assert.deepEqual(JSON.parse(mutations[0].options.body), { code: 'ABCDEF123456' });
-    }
-    if (['other', 'denied'].includes(state)) assert.equal(mutations.length, 0);
-    else assert.ok(mutations.some(c => c.url === '/api/support/session'));
+    } else if (state === 'approved') {
+      assert.deepEqual(mutations.map(c => c.url), ['/api/support/session']);
+    } else assert.equal(mutations.length, 0);
     assert.equal(element('connect').disabled, false);
   }
 });

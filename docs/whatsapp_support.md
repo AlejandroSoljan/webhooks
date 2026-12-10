@@ -1,6 +1,10 @@
 <!-- Asisto | Version: 5.00.178 | Fecha: 2026-09-20 -->
 # Tickets desde WhatsApp: agente personal en cada PC
 
+## Vinculación desde la página web
+
+Desde Chrome en la PC del agente, ingresá con el usuario del dominio del teléfono y abrí [Mi WhatsApp](https://asistobot.com.ar/admin/support?view=connection). Al pulsar **Vincular / reconectar**, la página consulta el agente local. Si la instalación está asociada a un dominio, comprueba el dominio de la sesión y solicita el código con la identidad del usuario. La aprobación inicia WhatsApp y el panel muestra el QR cuando el teléfono necesita vinculación. Un agente anterior que entrega el código en la primera consulta sigue siendo compatible.
+
 ## Revisión de objetivos 5.00.307 / extensión 1.0.61
 
 5.00.308 completa la repartición de borradores automáticos con membresías cruzadas; la revisión explícita no reutiliza caché ni IDs archivados. Mini usa esquema estricto con una posición por mensaje. No relaja validación semántica de cierres ni protecciones humanas/HubSpot.

@@ -123,22 +123,42 @@
     });
     return saving;
   }
+  async function localPairing(identity) {
+    const headers = { 'X-Asisto-Local': '1' };
+    if (identity) {
+      headers['X-Asisto-Pairing-Tenant'] = encodeURIComponent(identity.tenantId.trim().toUpperCase());
+      headers['X-Asisto-Pairing-User'] = encodeURIComponent(identity.userId);
+    }
+    try {
+      const response = await fetch('http://127.0.0.1:17658/pairing', { headers, credentials: 'omit', cache: 'no-store', targetAddressSpace: 'loopback', signal: AbortSignal.timeout(20000) });
+      if (!response.ok) throw new Error('local_unavailable');
+      return await response.json();
+    } catch { throw new Error('No se pudo acceder al agente de esta PC. Comprobá que esté iniciado y permití el acceso local si el navegador lo solicita.'); }
+  }
   $('connect').onclick = action(async () => {
     $('connect').disabled = true;
     try {
-      let local;
-      try {
-        const response = await fetch('http://127.0.0.1:17658/pairing', { headers: { 'X-Asisto-Local': '1' }, credentials: 'omit', cache: 'no-store', targetAddressSpace: 'loopback', signal: AbortSignal.timeout(20000) });
-        if (!response.ok) throw new Error('local_unavailable');
-        local = await response.json();
-      } catch { throw new Error('No se pudo acceder al agente de esta PC. Comprobá que esté iniciado y permití el acceso local si el navegador lo solicita.'); }
-      if (local.state === 'pending' && /^[A-F0-9]{12}$/.test(local.code || '')) {
+      const identity = await api('/capabilities');
+      if (!identity.userId || !identity.tenantId) throw new Error('Ingresá en Asisto con el usuario de este número.');
+      let local = await localPairing();
+      if (local.expectedTenant) {
+        const tenant = identity.tenantId.trim().toUpperCase();
+        if (local.expectedTenant !== tenant) throw new Error('Esta PC está configurada para ' + local.expectedTenant + '. Ingresaste a ' + identity.tenantId + '. Cambiá de cuenta antes de vincular.');
+        if (local.state === 'pending') {
+          local = await localPairing(identity);
+          if (local.expectedTenant !== tenant) throw new Error('Cambió el agente de esta PC. Volvé a vincular.');
+        }
+      }
+      if (local.state === 'pending') {
+        if (!/^[A-F0-9]{12}$/.test(local.code || '')) throw new Error('Ingresá con el usuario que autorizó este agente para solicitar su vinculación.');
+        const current = await api('/capabilities');
+        if (current.userId !== identity.userId || current.tenantId !== identity.tenantId) throw new Error('Cambió la cuenta abierta. Volvé a vincular.');
         await api('/device/approve', 'POST', { code: local.code });
       } else if (local.state === 'approved') {
-        const identity = await api('/capabilities');
         if (local.userId !== identity.userId || local.tenantId !== identity.tenantId) throw new Error('El agente de esta PC pertenece a otra cuenta de Asisto. Ingresá con esa cuenta para desvincularlo antes de cambiar de usuario.');
+        const row = await api('/session');
+        if (row.desired !== 'connected' || ['disconnected','logged_out','number_mismatch'].includes(row.state)) await api('/session', 'POST', { desired: 'connected' });
       } else throw new Error('El agente está preparando la conexión. Volvé a intentar en unos segundos.');
-      await api('/session', 'POST', { desired: 'connected' });
       $('notice').textContent = 'Conectando tu WhatsApp. El QR aparecerá aquí.';
       await session();
     } finally { $('connect').disabled = false; }
