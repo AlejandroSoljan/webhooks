@@ -539,3 +539,5 @@ Barra lateral y accesos superiores con SVG de personas, reloj, mesa, cocina, rec
 2026-11-24 | v5.00.359 | codex/manifiesto-publicacion | Publicador AWS: manifiesto SHA-256 por release sano, reemplazo atómico y lectura por manager-go-dev. Verificación de sintaxis, huella y lectura en AWS.
 
 2026-11-25 | Publicador AWS | Ejecuta npm desde el release candidato para admitir invocaciones SSH desde directorios privados. Main admite PR con build (24.x) exitoso y cero aprobaciones obligatorias.
+
+2026-11-29 | v5.00.360 | codex/costos-standard-20261129 | Costo interno Standard de gpt-6-sol: USD 2 entrada y 10 salida por millon de tokens. Prueba openai_model_pricing.
