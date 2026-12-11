@@ -378,6 +378,26 @@ class SupportService {
     }
     return true;
   }
+  async recoverPastBlockedAudio(scope, job, eligible, blocked, check) {
+    // A short exchange must wait for its audio. An older unavailable recording
+    // can stay retryable while a later batch with complete evidence is reviewed.
+    const start = +eligible.at(-1).at - 86400000;
+    if (+blocked.at >= start) return;
+    const drafts = await this.col('drafts').find({ ...scope, jid: job.jid, state: { $ne: 'merged' } }, {
+      projection: { messageIds: 1, state: 1, 'hubspot.state': 1, 'hubspot.ticketId': 1 },
+    }).toArray();
+    const owned = new Set(drafts.flatMap(draft => draft.messageIds));
+    const recent = eligible.filter(message => +message.at >= start && !owned.has(message._id));
+    if (!recent.length) return;
+    // Keep earlier open objectives in the grouping input even across days.
+    const open = drafts.filter(draft => draft.state !== 'ignored' && !draft.hubspot?.ticketId &&
+      !['saved', 'sending', 'uncertain'].includes(draft.hubspot?.state));
+    const ids = new Set(open.flatMap(draft => draft.messageIds));
+    if (ids.has(blocked._id)) return;
+    for (const row of recent) ids.add(row._id);
+    await check();
+    await this.process(scope, { ...job, reviewMessageIds: [...ids], batchReadyAt: this.now() }, check);
+  }
   async process(scope, job, check) {
     const { ObjectId } = require('mongodb');
     const actor = ObjectId.isValid(scope.userId) ? await this.db.collection('users').findOne({ _id: new ObjectId(scope.userId), tenantId: scope.tenantId, isLocked: { $ne: true } }) : null;
@@ -401,7 +421,15 @@ class SupportService {
       await check();
       const payload = this.vault.open(row.payload, row._id);
       if (row.audio && !payload.transcribed) {
-        await this.transcribeMessage(scope, row, payload, { jid: job.jid, conversationId: job._id }, check);
+        try {
+          await this.transcribeMessage(scope, row, payload, { jid: job.jid, conversationId: job._id }, check);
+        } catch (error) {
+          if (!job.dates && !job.reviewMessageIds && !job.generatedRepairOnly) {
+            await check();
+            await this.recoverPastBlockedAudio(scope, job, eligible, row, check);
+          }
+          throw error;
+        }
       }
       decoded.push({ ...row, text: payload.text });
     }
