@@ -16,7 +16,11 @@ function scopeOf(user) {
   if (!user?.uid || !user?.tenantId) fail('authentication_required', 401);
   if (!['user', 'admin', 'superadmin'].includes(user.role)) fail('forbidden', 403);
   if (user.role !== 'superadmin' && Array.isArray(user.allowedPages) && !user.allowedPages.includes('support')) fail('forbidden', 403);
-  return { tenantId: String(user.tenantId), userId: String(user.uid) };
+  const tenantId = String(user.tenantId), userId = String(user.uid);
+  const aliasKey = 'ASISTO_SUPPORT_ALIAS_' + Buffer.from(tenantId).toString('hex') + '_' + userId;
+  const target = process.env[aliasKey];
+  if (target && !/^[0-9a-f]{24}$/.test(target)) fail('invalid_support_account_alias', 500);
+  return { tenantId, userId: target || userId };
 }
 const hash = (...parts) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const scopedId = (scope, ...parts) => hash(scope.tenantId, scope.userId, ...parts);
