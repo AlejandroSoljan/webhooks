@@ -78,14 +78,28 @@ function asistoTitleAnalyzer(env = process.env, { runtimeFor = tenantId => requi
     const transcript = messages.map((m, index) => ({ index, at: m.at, role: m.savedDraftId ? 'TICKET_GUARDADO' : m.fromMe ? 'OPERADOR' : 'CLIENTE', text: m.text }));
     // Never silently cut off older context or omit evidence.
     if (messages.length > 500 || JSON.stringify(transcript).length > 100000) fail('conversation_window_too_large', 422);
-    const response = await clientFor(apiKey).chat.completions.create({ model, ...(/^gpt-4o-mini(?:-|$)/.test(model) ? { temperature: 0 } : {}),
-      messages: [{ role: 'system', content: require('./task_grouping').PROMPT + '\nUn TICKET_GUARDADO es contexto de un caso previo. Agrupalo con mensajes nuevos únicamente si continúan el mismo problema concreto. Separá los asuntos distintos aunque sean del mismo cliente.' + `\nLa entrada tiene ${messages.length} mensajes: incluí todos los índices del 0 al ${messages.length - 1}, exactamente una vez, aun si el mensaje es sólo contexto.` + (context.groupingCorrection ? `\nCorrección requerida: la respuesta anterior no cubrió correctamente los índices. ${context.groupingCorrection} Reagrupá TODOS los mensajes originales, sin omitir ninguno.` : '') }, { role: 'user', content: JSON.stringify(transcript) }],
-      response_format: groupingFormat(model, messages.length), max_completion_tokens: 2500,
-    });
-    let groups = null;
-    try { groups = returnedGroups(JSON.parse(response?.choices?.[0]?.message?.content || ''), messages.length); } catch {}
-    const usage = response?.usage || {};
-    const totals = { inputTokens: Number(usage.prompt_tokens || 0), outputTokens: Number(usage.completion_tokens || 0), totalTokens: Number(usage.total_tokens || 0) };
+    const totals = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+    let groups = [];
+    // Ask for a bounded assignment list, then review objectives across all
+    // chunks together. Indices in the stored result address the original turns.
+    for (let offset = 0; offset < transcript.length; offset += 40) {
+      const chunk = transcript.slice(offset, offset + 40).map((turn, index) => ({ ...turn, index }));
+      const response = await clientFor(apiKey).chat.completions.create({ model, ...(/^gpt-4o-mini(?:-|$)/.test(model) ? { temperature: 0 } : {}),
+        messages: [{ role: 'system', content: require('./task_grouping').PROMPT + '\nUn TICKET_GUARDADO es contexto de un caso previo. Agrupalo con mensajes nuevos únicamente si continúan el mismo problema concreto. Separá los asuntos distintos aunque sean del mismo cliente.' + `\nLa entrada tiene ${chunk.length} mensajes: incluí todos los índices del 0 al ${chunk.length - 1}, exactamente una vez, aun si el mensaje es sólo contexto.` + (context.groupingCorrection ? `\nCorrección requerida: la respuesta anterior no cubrió correctamente los índices. ${context.groupingCorrection} Reagrupá TODOS los mensajes originales, sin omitir ninguno.` : '') }, { role: 'user', content: JSON.stringify(chunk) }],
+        response_format: groupingFormat(model, chunk.length), max_completion_tokens: 2500,
+      });
+      const usage = response.usage || {};
+      totals.inputTokens += Number(usage.prompt_tokens || 0);
+      totals.outputTokens += Number(usage.completion_tokens || 0);
+      totals.totalTokens += Number(usage.total_tokens || 0);
+      try {
+        const local = returnedGroups(JSON.parse(response.choices[0].message.content), chunk.length);
+        require('./task_grouping').validateGroups(local, chunk);
+        groups.push(...local.map(group => group.map(index => index + offset)));
+      } catch {
+        return { groups: null, model, ...totals };
+      }
+    }
     // A second, bounded review may join objective fragments but cannot split
     // blocks or discard messages. Use original evidence, never generated titles.
     if (Array.isArray(groups) && groups.length > 1) {

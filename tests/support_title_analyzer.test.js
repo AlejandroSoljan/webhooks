@@ -76,3 +76,19 @@ test('a long burst retains the opening request, intermediate turns and final ack
     if (tenantId === 'OTHER') assert.ok(transcript.length <= 30000);
   }
 });
+
+test('132 turns retain original indices when one objective crosses chunk boundaries', async () => {
+  const sizes = [];
+  const analyzer = asistoTitleAnalyzer({ OPENAI_API_KEY_TAREAS_WS: 'fixture' }, {
+    configFor: async () => ({}), clientFor: () => ({ chat: { completions: { create: async input => {
+      const turns = JSON.parse(input.messages.at(-1).content);
+      sizes.push(turns.length);
+      return { choices: [{ message: { content: JSON.stringify({ assignments: turns.map(() => 0) }) } }], usage: { total_tokens: 10 } };
+    } } } }),
+  });
+  const messages = Array.from({ length: 132 }, (_, i) => ({ at: new Date(i * 1000), text: 'Pedido ' + i }));
+  const result = await analyzer.group(messages, { tenantId: 'SANA' });
+  assert.deepEqual(sizes, [40, 40, 40, 12, 4]);
+  assert.deepEqual(result.groups, [messages.map((_, i) => i)]);
+  assert.equal(result.totalTokens, 50);
+});
