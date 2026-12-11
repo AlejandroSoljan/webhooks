@@ -11,8 +11,14 @@ class SupportService {
   async captureHistoryResume(scope) {
     if (!taskGrouping.enabled(scope.tenantId)) return null;
     const last = await this.col('messages').find({ ...scope, at: { $lte: this.now() } }, { projection: { at: 1 } }).sort({ at: -1 }).limit(1).next();
-    const boundary = last?.at || new Date(+this.now() - 86400000);
-    await this.col('sessions').updateOne({ ...scope }, { $set: { historyResumeAt: boundary, historyResumeCapturedAt: this.now() }, $setOnInsert: { _id: scopedId(scope, 'session') } }, { upsert: true });
+    const now = this.now();
+    const session = await this.col('sessions').findOne(scope, { projection: { historyResumeAt: 1, historyTrackingStart: 1 } });
+    const latest = last?.at || new Date(+now - 86400000);
+    // A newer message from one chat doesn't prove that all other chats have arrived.
+    const trackingStart = session?.historyTrackingStart || session?.historyResumeAt || latest;
+    const overlap = Math.max(+trackingStart, +now - 10 * 86400000);
+    const boundary = new Date(Math.min(+latest, overlap));
+    await this.col('sessions').updateOne({ ...scope }, { $set: { historyResumeAt: boundary, historyResumeCapturedAt: now, historyTrackingStart: trackingStart }, $setOnInsert: { _id: scopedId(scope, 'session') } }, { upsert: true });
     return boundary;
   }
   async historyBoundary(scope) {

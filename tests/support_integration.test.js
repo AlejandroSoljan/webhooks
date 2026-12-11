@@ -674,6 +674,19 @@ test('recent Baileys catch-up history enters the live task flow after a short di
   assert.match(draft.source.description, /cambiar los precios/);
 });
 
+test('a later timestamp from one chat cannot archive a delayed burst from another chat', async () => {
+  const owner = { ...scope, tenantId: 'SANA' };
+  await service.captureHistoryResume(owner);
+  now = new Date(+now + 3 * 86400000);
+  await service.ingest(owner, message('recent-other', 0, { at: now, jid: '222@s.whatsapp.net' }));
+  await service.captureHistoryResume(owner);
+  const delayed = message('delayed', 0, { at: new Date(+now - 2 * 86400000) });
+  await service.ingest(owner, delayed, { historical: true });
+  assert.equal((await service.col('messages').findOne({ ...owner, id: delayed.id })).catchup, true);
+  assert.equal((await service.ingest(owner, delayed, { historical: true })).duplicate, true);
+  assert.ok(await service.col('jobs').findOne({ ...owner, jid: delayed.jid, state: 'pending' }));
+});
+
 test('ALSO reconnection excludes pre-checkpoint history but explicit periods remain available', async () => {
   const owner={...scope,tenantId:'ALSO'};
   await db.collection('users').updateOne({_id:new ObjectId(scope.userId)},{$set:{tenantId:'ALSO'}});
