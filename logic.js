@@ -2501,6 +2501,9 @@ async function getGPTReply(tenantId, from, userMessage, opts = {}) {
     storeHoursBlock,
     "[COMPORTAMIENTO]\n" + baseText + catalogText,
     usesContextualMedia(tenantId) ? mediaBehaviorPolicy : "",
+    String(tenantId).toUpperCase() === "NEA" && opts.channelType === "bot_test"
+      ? "Para cotizaciones, usá lo que el cliente ya contó, incluidas descripciones aproximadas. Pedí cada dato una sola vez. Si lo omite o dice que no lo sabe, dejalo pendiente y avanzá con lo disponible. No vuelvas a pedirlo como estimación, foto o requisito. Si podés avanzar preguntá como máximo una cosa nueva por turno. Si sólo faltan datos ya pedidos, agradecé brevemente y explicá el siguiente paso sin inventar precios ni afirmar que hiciste una derivación. Ejemplo: si ya dio destino, describió la bolsa, indicó el valor y desconoce el peso, respondé: «Gracias, con esos datos se puede revisar el envío. El peso queda pendiente»."
+      : "",
     // Mantener el bloque variable al final ayuda al prompt caching: el prefijo
     // estático (comportamiento + reglas) permanece idéntico entre turnos.
     buildNowBlock()
