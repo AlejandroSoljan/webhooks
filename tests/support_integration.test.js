@@ -300,6 +300,41 @@ test('one rejected summary cannot hide a separate request in the same burst', as
   assert.equal((await service.col('jobs').findOne(scope)).state, 'done');
   assert.equal(await service.summarizeDraft(scope, fallback._id), false);
 });
+test('old unavailable audio stays retryable while new messages continue the existing open task', async () => {
+  const past = +now - 10 * 86400000;
+  const [original] = await processMessages([message('start', 0, { at: new Date(past), text: 'Necesito configurar la caja' })]);
+  let summaries = 0;
+  service.transcribe = { model: 'fixture', run: async () => { throw Object.assign(new Error('audio unavailable'), { code: 'transcription_failed' }); } };
+  service.titleAnalyzer = { run: async group => {
+    summaries++;
+    return { model: 'fixture', subject: 'Configurar la caja', description: group.map(m => m.text).join(' ') };
+  } };
+  await service.ingest(scope, message('old-audio', 0, { at: new Date(past + 1000), text: '', audio: { seconds: 20 }, raw: 'fixture' }));
+  await service.ingest(scope, message('continue', 0, { at: now, text: 'Sigue pendiente la caja' }));
+  await service.ingest(scope, message('ack', 0, { at: new Date(+now + 1000), text: 'Gracias' }));
+  now = new Date(+now + 180001);
+  await service.runOne(async () => {}, scope);
+  assert.equal((await service.col('jobs').findOne(scope)).error, 'transcription_failed');
+  const [task] = await service.listDrafts(scope);
+  assert.equal(task._id, original._id);
+  assert.match(task.fields.description, /Necesito configurar la caja Sigue pendiente la caja Gracias/);
+  const oldAudio = await service.col('messages').findOne({ ...scope, id: 'old-audio' });
+  assert.ok(!task.messageIds.includes(oldAudio._id));
+  assert.equal(task.messageIds.length, 3);
+  now = new Date(+now + 30001);
+  await service.runOne(async () => {}, scope);
+  assert.equal(summaries, 1);
+  assert.equal(await service.col('drafts').countDocuments(scope), 1);
+});
+
+test('an unavailable audio in the incoming batch never produces an incomplete draft', async () => {
+  await service.ingest(scope, message('current-audio', 0, { text: '', audio: { seconds: 5 }, raw: 'fixture' }));
+  await service.ingest(scope, message('current-text', 2, { text: 'Me refiero a lo del audio' }));
+  now = new Date(+now + 180001);
+  await service.runOne(async () => {}, scope);
+  assert.equal(await service.col('drafts').countDocuments(scope), 0);
+  assert.equal((await service.col('jobs').findOne(scope)).state, 'pending');
+});
 test('ambiguous saved ownership surfaces new evidence without reopening old tickets', async () => {
   const [first] = await processMessages([message('old-a')]);
   await service.ingest(scope, message('old-b', 10));

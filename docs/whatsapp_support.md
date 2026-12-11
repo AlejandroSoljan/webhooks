@@ -7,6 +7,8 @@ El primer mensaje elegible de cada chat abre la ventana configurada para detecta
 
 Si el analizador devuelve un título inválido o atribuye un cierre sin respaldo, se genera un borrador revisable con la evidencia de la conversación y el estado calculado a partir de los mensajes. Las revisiones masivas de borradores existentes siguen validando el conjunto antes de modificarlo. El generador de resúmenes mantiene representados el pedido inicial, las intervenciones intermedias y la respuesta final dentro del presupuesto de contexto de cada modelo.
 
+Si falla un audio de hace más de 24 horas respecto del último mensaje del chat, el trabajo original conserva su error y sus reintentos. El mismo proceso puede analizar la evidencia nueva de esas últimas 24 horas junto con los mensajes de las tareas abiertas anteriores. Si el audio pendiente está en la tanda reciente o ya pertenece a una tarea abierta, espera a obtener la transcripción para conservar el contexto.
+
 La conexión del agente, la recepción de mensajes y la creación del borrador se comprueban por separado. El latido verifica que la PC se comunica con Asisto. La última fecha recibida y los IDs de mensajes vinculados a borradores permiten verificar los otros dos pasos.
 
 ## Vinculación desde la página web
