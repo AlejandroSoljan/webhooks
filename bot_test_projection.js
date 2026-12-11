@@ -20,7 +20,12 @@ async function syncPilotRecord(db, record) {
     $max: { updatedAt: ts },
   }, { upsert: true });
   await col.updateOne({ ...filter, $or: [{ lastUserTs: { $lt: ts } }, { lastUserTs: { $exists: false } }] },
-    { $set: { lastUserTs: ts, finalized: false, status: 'OPEN', manualOpen: false } });
+    { $set: { lastUserTs: ts, finalized: false, status: 'OPEN', ...(['NEA', 'NEA_PRUEBAS'].includes(tenantId) ? {} : { manualOpen: false }) } });
+  if (['NEA', 'NEA_PRUEBAS'].includes(tenantId) && record.status === 'completed' && record.manualReview === true) {
+    await col.updateOne({ ...filter, finalized: false, $or: [
+      { testReviewRequestedAt: { $exists: false } }, { testReviewRequestedAt: { $lt: ts } }
+    ] }, { $set: { manualOpen: true, status: 'OPEN', testReviewRequestedAt: ts, manualStartedAt: record.completedAt || ts } });
+  }
   const entries = [['user', record.message, ts]];
   if (record.status === 'completed' && typeof record.reply === 'string') entries.push(['assistant', record.reply, record.completedAt || ts]);
   for (const [role, content, at] of entries) {

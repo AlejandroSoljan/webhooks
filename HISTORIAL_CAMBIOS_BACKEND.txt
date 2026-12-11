@@ -1,3 +1,5 @@
+2026-12-11 | Base 5.00.359 + revisión de cotizaciones de prueba NEA | Sustituye el aviso de peso pendiente por derivación a Atención manual en Seguimiento cuando falta un dato necesario. Alcance: simulador NEA y piloto NEA_PRUEBAS. Sin migración. Verificación de sintaxis y proyección con registro sintético. Referencia: codex/nea-sin-insistencia. Pendiente de publicación.
+
 2026-12-10 | AWS 5.00.360, panel de soporte | Vincular / reconectar reconoce agentes con dominio y usuario asignados desde la web. Corrige el aviso permanente de preparación y conserva el QR vigente después de aprobar. Sin migraciones. Regresión con agentes anteriores, agente R2, cambio de identidad y sesión con QR. Referencia Git codex/vinculacion-web-dominio-20261210.
 
 2026-12-10 | AWS 5.00.360 + Ayuda MSM | El GET individual de playlists usa detalle_videos=true. Reemplaza el nombre incluir_detalle del PR #14 antes de su publicación. Sin parámetro, con otro valor o con el nombre anterior se devuelven sólo IDs. Sin migraciones ni configuración nueva. Pruebas HTTP Node 24 con catálogo simulado, orden y aislamiento por dominio. Referencia Git codex/ayuda-detalle-videos.

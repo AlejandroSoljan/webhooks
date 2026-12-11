@@ -1,6 +1,6 @@
 # Manual técnico de Asisto
 
-En Pruebas Bot de NEA, el asistente pide una sola vez cada dato para cotizar, acepta aproximaciones y sigue con los datos disponibles cuando el cliente omite o desconoce alguno. Esta pauta se aplica exclusivamente al simulador de NEA.
+En Pruebas Bot de NEA, el asistente pide una sola vez cada dato para cotizar, acepta aproximaciones y sigue con los datos disponibles cuando el cliente omite o desconoce alguno. Si falta un dato necesario ya solicitado, el simulador confirma la derivación y marca la ficha de prueba en Seguimiento como Atención manual. Los campos opcionales pueden quedar pendientes.
 
 ## Instalación de Mecan desde el QR (5.00.313 / Android 1.0.1)
 

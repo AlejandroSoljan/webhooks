@@ -13,11 +13,11 @@ async function beginTestRecord(db, { tenant, sessionId, message, userId, model }
   return { collection, id: result.insertedId, tenant, db };
 }
 
-async function finishTestRecord(record, { reply, error = false, durationMs }) {
+async function finishTestRecord(record, { reply, manualReview = false, error = false, durationMs }) {
   if (!record) return;
   await record.collection.updateOne({ _id: record.id, tenant: record.tenant, status: 'pending' }, {
     $set: { status: error ? 'failed' : 'completed',
-      ...(error ? { errorCode: 'bot_test_failed' } : { reply }),
+      ...(error ? { errorCode: 'bot_test_failed' } : { reply, ...(manualReview ? { manualReview: true } : {}) }),
       durationMs, completedAt: new Date() },
   });
   if (record.db) {

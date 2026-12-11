@@ -290,8 +290,10 @@ function mountBotTestPanel(app, { auth } = {}) {
 
       console.log(`[bot-test] mensaje tenant=${tenant} session=${sessionId.slice(0, 8)} modo=${botMode}`);
       const raw = await callBotWithCompatibility(tenant, from, message, opts);
-      const reply = parseReply(raw);
-      await finishTestRecord(testRecord, { reply, durationMs: Date.now() - started });
+      const parsed = parseReply(raw);
+      const manualReview = ['NEA', 'NEA_PRUEBAS'].includes(tenant) && parsed.trim() === 'DERIVAR_COTIZACION';
+      const reply = manualReview ? 'Con los datos que me pasaste, derivo tu consulta a un operador para que revise la cotización.' : parsed;
+      await finishTestRecord(testRecord, { reply, manualReview, durationMs: Date.now() - started });
       console.log(`[bot-test] respuesta tenant=${tenant} session=${sessionId.slice(0, 8)} ms=${Date.now() - started}`);
 
       res.setHeader('Cache-Control', 'no-store');
