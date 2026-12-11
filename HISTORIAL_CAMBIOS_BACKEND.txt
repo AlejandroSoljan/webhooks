@@ -545,3 +545,5 @@ Barra lateral y accesos superiores con SVG de personas, reloj, mesa, cocina, rec
 2026-12-11 | Incremental sobre 5.00.360 | codex/tandas-audio-anterior | Una grabación anterior que falla conserva sus reintentos. El detector puede recuperar las intervenciones recientes con contexto de tareas abiertas. Las grabaciones de la tanda actual siguen requiriendo transcripción. Pruebas de continuación de una tarea abierta, deduplicación y bloqueo de un borrador incompleto.
 
 2026-12-11 | base 5.00.360 | codex/recuperar-tandas-desordenadas | Recuperacion de mensajes de distintos chats recibidos fuera de orden tras reconectar. Prueba con dos chats, mensaje tardio y repeticion.
+
+2026-12-11 | base 5.00.360 | codex/agrupar-tandas-largas | Agrupacion en bloques con revision conjunta y asignacion completa; regresion de 132 mensajes.

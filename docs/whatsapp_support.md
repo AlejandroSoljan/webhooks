@@ -5,6 +5,8 @@
 
 Al reconectar una sesión con seguimiento establecido, la ventana de recuperación incluye hasta diez días anteriores para recibir mensajes fuera de orden entre chats. Se respeta el inicio del seguimiento y cada ID conserva su asignación. Una desconexión más prolongada mantiene el punto de reanudación anterior cuando corresponde.
 
+Para agrupar conversaciones largas, el analizador asigna hasta 40 mensajes por consulta y revisa los objetivos de todos los bloques juntos. Los tickets conservan los índices e identificadores originales.
+
 El primer mensaje elegible de cada chat abre la ventana configurada para detectar tareas. Cuando vence, el análisis lee los mensajes elegibles del chat en orden. Los mensajes recibidos mientras se analiza reservan otra pasada. Cada pasada conserva la relación entre el ID de WhatsApp y su evidencia. Una notificación en vivo también puede activar un mensaje que llegó primero como histórico. Una repetición de la misma notificación se reconoce por su ID, usuario y dominio.
 
 Si el analizador devuelve un título inválido o atribuye un cierre sin respaldo, se genera un borrador revisable con la evidencia de la conversación y el estado calculado a partir de los mensajes. Las revisiones masivas de borradores existentes siguen validando el conjunto antes de modificarlo. El generador de resúmenes mantiene representados el pedido inicial, las intervenciones intermedias y la respuesta final dentro del presupuesto de contexto de cada modelo.
