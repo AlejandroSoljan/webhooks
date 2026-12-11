@@ -539,3 +539,5 @@ Barra lateral y accesos superiores con SVG de personas, reloj, mesa, cocina, rec
 2026-11-24 | v5.00.359 | codex/manifiesto-publicacion | Publicador AWS: manifiesto SHA-256 por release sano, reemplazo atómico y lectura por manager-go-dev. Verificación de sintaxis, huella y lectura en AWS.
 
 2026-11-25 | Publicador AWS | Ejecuta npm desde el release candidato para admitir invocaciones SSH desde directorios privados. Main admite PR con build (24.x) exitoso y cero aprobaciones obligatorias.
+
+2026-12-11 | Incremental sobre 5.00.360 | codex/deteccion-tandas | Tickets de WhatsApp. Corrige la postergación de tandas y la cancelación del análisis con llegadas concurrentes. Conserva los turnos en resúmenes largos y crea borradores con evidencia si el resumen es inválido. Alcance compartido por usuario y chat. Pruebas locales con Node 24: 210 verificaciones de soporte aprobadas, incluidas recepción concurrente, repeticiones, aislamiento y conservación de tickets guardados y desestimados.

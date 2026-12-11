@@ -162,7 +162,13 @@ class SupportService {
       if (!inserted.upsertedCount) await this.col('messages').updateOne({ _id, ...scope }, { $set: { queued: true, taskExcluded: true } });
       return { id: _id, archived: true, tasksExcluded: true };
     }
-    if (!inserted.upsertedCount && taskGrouping.enabled(scope.tenantId)) {
+    if (!inserted.upsertedCount) {
+      // A history import can precede the live notification for the same WhatsApp ID.
+      // Promote archived-only evidence before treating the notification as a replay.
+      if (!historical) await this.col('messages').updateOne(
+        { _id, ...scope, historical: true, catchup: { $ne: true }, taskExcluded: { $ne: true } },
+        { $set: { historical: false, queued: false } }
+      );
       const previous = await this.col('messages').findOne({ _id, ...scope });
       if (previous?.queued) return { id: _id, duplicate: true };
       await this.enqueueMessage(scope, previous || doc, config.inactivityMs);
@@ -175,17 +181,35 @@ class SupportService {
   }
   async enqueueMessage(scope, message, delay) {
     if (await this.excludedChat(scope, message)) return;
-    if (this.liveEvidence(scope, message, await this.historyBoundary(scope))) await this.enqueue(scope, message.jid, delay);
+    if (this.liveEvidence(scope, message, await this.historyBoundary(scope))) await this.enqueueLiveBatch(scope, message.jid, delay);
     if (!message.historical) return;
     const requests = await this.col('history_requests').find({ ...scope, 'dates.start': { $lte: message.at }, 'dates.end': { $gt: message.at }, expiresAt: { $gt: this.now() } }).toArray();
     for (const request of requests) await this.enqueue(scope, message.jid, 1000, request.dates);
+  }
+  async enqueueLiveBatch(scope, jid, delay) {
+    const _id = scopedId(scope, 'job', jid, 'live');
+    const now = this.now(), deadline = new Date(+now + delay);
+    const processing = { $eq: ['$state', 'processing'] };
+    const pending = { $eq: ['$state', 'pending'] };
+    // The first arrival fixes the deadline. While a worker owns this chat, new
+    // arrivals reserve one more pass without cancelling the current snapshot.
+    const batchReadyAt = { $cond: [pending, { $min: [{ $ifNull: ['$batchReadyAt', deadline] }, deadline] }, deadline] };
+    await this.col('jobs').updateOne({ _id, ...scope }, [{ $set: {
+      jid: { $literal: jid }, dates: null, createdAt: { $ifNull: ['$createdAt', now] },
+      state: { $cond: [processing, 'processing', 'pending'] },
+      generation: { $ifNull: ['$generation', 1] },
+      attempts: { $cond: [{ $in: ['$state', ['processing', 'pending']] }, '$attempts', 0] },
+      dueAt: { $cond: [processing, '$dueAt', { $cond: [pending, { $min: ['$dueAt', deadline] }, deadline] }] },
+      batchReadyAt: { $cond: [processing, '$batchReadyAt', batchReadyAt] },
+      nextBatchAt: { $cond: [processing, { $ifNull: ['$nextBatchAt', deadline] }, '$$REMOVE'] },
+    } }], { upsert: true });
   }
   async enqueue(scope, jid, delay = 0, dates = null) {
     if (await this.excludedChat(scope, { jid })) return null;
     const _id = scopedId(scope, 'job', jid, dates ? [dates.start.toISOString(), dates.end.toISOString()] : 'live');
     await this.col('jobs').updateOne({ _id, ...scope }, {
       $set: { jid, dates, state: 'pending', dueAt: new Date(+this.now() + delay), attempts: 0 },
-      $inc: { generation: 1 }, $setOnInsert: { createdAt: this.now() },
+      $inc: { generation: 1 }, $setOnInsert: { createdAt: this.now() }, $unset: { batchReadyAt: '', nextBatchAt: '' },
     }, { upsert: true });
     return _id;
   }
@@ -281,7 +305,7 @@ class SupportService {
     const copiedConversation = transcriptLines.length >= 2 || (transcriptLines.length === 1 && transcriptLines[0].length >= description.trim().length * 0.75);
     // Opening a current summary is a read, not another billable AI analysis.
     // Changed sources are summarized by refreshChangedDraft with their own hash.
-    if (!copiedConversation && row.analyzerVersion === ANALYZER_VERSION) return false;
+    if (row.analyzerVersion === ANALYZER_VERSION && (!copiedConversation || fields.assessment?.source === 'conversation_evidence')) return false;
     if (!generatedOnly) {
       await this.col('drafts').updateOne({ _id: row._id, ...scope, revision: row.revision }, { $set: { analyzerVersion: ANALYZER_VERSION, titleUpgradeSkipped: 'human_edited', updatedAt: this.now() } });
       return true;
@@ -323,23 +347,33 @@ class SupportService {
     ] }, { $set: { state: 'processing', claim, leaseUntil: new Date(+this.now() + 120000) }, $inc: { attempts: 1 } }, { sort: { dueAt: 1 }, returnDocument: 'after' });
     if (!job) return false;
     const scope = { tenantId: job.tenantId, userId: job.userId };
-    const filter = { _id: job._id, claim, generation: job.generation };
+    const filter = { ...scope, _id: job._id, claim, generation: job.generation, state: 'processing' };
     const check = async () => {
       await assertOwner();
       const r = await this.col('jobs').updateOne({ ...filter, state: 'processing', leaseUntil: { $gt: this.now() } }, { $set: { leaseUntil: new Date(+this.now() + 120000) } });
       if (!r.matchedCount) fail('job_lease_lost', 409);
     };
+    // Decide completion and handoff in one write, including arrivals between
+    // the final lease check and this update. An expired or replaced claim cannot finish.
+    const finish = async (state, dueAt, error = null) => {
+      const followup = { $ne: [{ $ifNull: ['$nextBatchAt', null] }, null] };
+      await this.col('jobs').updateOne(filter, [{ $set: {
+        state: { $cond: [followup, 'pending', state] },
+        dueAt: { $ifNull: ['$nextBatchAt', dueAt] },
+        batchReadyAt: { $ifNull: ['$nextBatchAt', '$batchReadyAt'] },
+        attempts: { $cond: [followup, 0, error || state === 'done' ? '$attempts' : 0] },
+        completedAt: state === 'done' ? { $cond: [followup, '$$REMOVE', this.now()] } : '$$REMOVE',
+        error: error ? { $literal: error } : '$$REMOVE', nextBatchAt: '$$REMOVE',
+      } }]);
+    };
     try {
       const deferredUntil = await this.process(scope, job, check);
       await check();
-      if (deferredUntil instanceof Date) {
-        await this.col('jobs').updateOne(filter, { $set: { state: 'pending', dueAt: deferredUntil, attempts: 0 }, $unset: { error: '', completedAt: '' } });
-        return true;
-      }
-      await this.col('jobs').updateOne(filter, { $set: { state: 'done', completedAt: this.now() }, $unset: { error: '' } });
+      if (deferredUntil instanceof Date) await finish('pending', deferredUntil);
+      else await finish('done', job.dueAt);
     } catch (error) {
       const code = error.code || 'processing_failed';
-      await this.col('jobs').updateOne(filter, { $set: { state: job.attempts >= 3 ? 'failed' : 'pending', error: code, dueAt: new Date(+this.now() + 30000 * job.attempts) } });
+      await finish(job.attempts >= 3 ? 'failed' : 'pending', new Date(+this.now() + 30000 * job.attempts), code);
       await this.audit(scope, 'processing_failed', job._id, code);
     }
     return true;
@@ -358,7 +392,7 @@ class SupportService {
     // A queued job can become due before the last received message has settled.
     // Keep it pending instead of silently completing without creating a draft.
     if (!job.dates && eligible.length) {
-      const readyAt = Math.max(...eligible.map(row => +new Date(row.receivedAt) || 0)) + config.inactivityMs;
+      const readyAt = job.batchReadyAt ? +job.batchReadyAt : Math.max(...eligible.map(row => +new Date(row.receivedAt) || 0)) + config.inactivityMs;
       if (readyAt > +this.now()) return new Date(readyAt);
     }
     const decoded = [];
@@ -458,7 +492,6 @@ class SupportService {
     for (const detectedGroup of detectedGroups) {
       let group = detectedGroup.filter(message => !dismissedIds.has(message._id));
       if (!group.length) continue;
-      if (!job.dates && +group.at(-1).receivedAt + config.inactivityMs > +this.now()) continue;
       await check();
       let ids = group.map(m => m._id);
       if (group.some(m => m.contentTooLarge)) fail('message_too_large', 422);
@@ -514,13 +547,25 @@ class SupportService {
       if (taskGrouping.enabled(scope.tenantId) && (group.every(taskGrouping.automaticNotice) || require('./task_assessment').contextOnly(group))) {
         result.result = 'ignored'; result.reason = 'automatic_notice_only';
       }
-      let aiSummaryHash = null;
+      let summaryHash = null;
       if (result.result === 'draft' && this.titleAnalyzer) {
-        const title = summaries.get(fingerprint) || await summarize(group);
+        let title;
+        try {
+          title = summaries.get(fingerprint) || await summarize(group);
+        } catch (error) {
+          if (job.generatedRepairOnly || !['task_assessment_invalid', 'task_title_failed'].includes(error.code)) throw error;
+          // The grouped evidence remains valid even if the model produced an
+          // invalid title or an unsupported resolution. Leave a reviewable draft.
+          title = analyze(group, { strictResolution: true });
+          title.assessment = { source: 'conversation_evidence', reason: error.code };
+        }
         result.subject = title.subject;
         result.description = title.description || result.description;
-        if (taskGrouping.enabled(scope.tenantId) && title.status) { result.status = title.status; result.assessment = title.assessment; }
-        aiSummaryHash = fingerprint;
+        if (title.assessment?.source === 'conversation_evidence' || (taskGrouping.enabled(scope.tenantId) && title.status)) {
+          result.status = title.status;
+          result.assessment = title.assessment;
+        }
+        summaryHash = fingerprint;
       }
       if (result.description?.length > 100000) fail('conversation_window_too_large', 422);
       const _id = existing[0]?._id || (job.generatedRepairOnly ? scopedId(scope, 'review-draft', job._id, hash(ids)) : scopedId(scope, 'draft', ids[0]));
@@ -532,7 +577,7 @@ class SupportService {
       const sourceDraft = { ...draft, description: evidenceDescription, summaryDescription: result.description };
       if (existing.length) {
         const generatedOnly = untouched(existing[0]);
-        const saved = await this.col('drafts').updateOne({ _id, ...scope, revision: existing[0].revision, ...mutableGuard, state: { $ne: 'merged' } }, { $set: { fingerprint, analyzerVersion: ANALYZER_VERSION, groupingVersion: GROUPING_VERSION, messageIds: ids, ...(aiSummaryHash ? { sourceSuggestionMessageHash: aiSummaryHash } : {}), ...(suggestedFollowupIds.length && !existing[0].followupResolution ? { suggestedFollowupIds } : {}), state: generatedOnly ? (result.result === 'ignored' ? 'ignored' : 'pending') : 'needs_review', sourceChanged: !generatedOnly, reconciliationRequired: false, ...(generatedOnly ? { fields: this.vault.seal(draft, _id) } : {}), source: this.vault.seal(sourceDraft, _id + ':source'), updatedAt: this.now() }, $inc: { revision: 1 }, $push: { events: { action: existing.length > 1 ? 'tasks_merged' : 'source_changed', at: this.now() } } });
+        const saved = await this.col('drafts').updateOne({ _id, ...scope, revision: existing[0].revision, ...mutableGuard, state: { $ne: 'merged' } }, { $set: { fingerprint, analyzerVersion: ANALYZER_VERSION, groupingVersion: GROUPING_VERSION, messageIds: ids, ...(summaryHash ? { sourceSuggestionMessageHash: summaryHash } : {}), ...(suggestedFollowupIds.length && !existing[0].followupResolution ? { suggestedFollowupIds } : {}), state: generatedOnly ? (result.result === 'ignored' ? 'ignored' : 'pending') : 'needs_review', sourceChanged: !generatedOnly, reconciliationRequired: false, ...(generatedOnly ? { fields: this.vault.seal(draft, _id) } : {}), source: this.vault.seal(sourceDraft, _id + ':source'), updatedAt: this.now() }, $inc: { revision: 1 }, $push: { events: { action: existing.length > 1 ? 'tasks_merged' : 'source_changed', at: this.now() } } });
         if (!saved.matchedCount) fail('revision_conflict', 409);
         for (const duplicate of existing.slice(1)) {
           const merged = await this.col('drafts').updateOne({ _id: duplicate._id, ...scope, revision: duplicate.revision, ...mutableGuard, state: { $ne: 'merged' } }, { $set: { state: 'merged', mergedInto: _id, updatedAt: this.now() }, $inc: { revision: 1 }, $push: { events: { action: 'tasks_merged', into: _id, at: this.now() } } });
@@ -540,7 +585,7 @@ class SupportService {
           await this.col('drafts').updateOne({ _id, ...scope }, { $addToSet: { mergedDraftIds: duplicate._id } });
         }
       } else {
-        await this.col('drafts').updateOne({ _id, ...scope }, { $setOnInsert: { ...scope, jid: job.jid, messageIds: ids, fingerprint: hash(ids), ...(aiSummaryHash ? { sourceSuggestionMessageHash: aiSummaryHash } : {}), ...(candidateDraftIds.length ? { candidateDraftIds, reconciliationRequired: true } : {}), ...(suggestedFollowupIds.length ? { suggestedFollowupIds } : {}), analyzerVersion: ANALYZER_VERSION, groupingVersion: GROUPING_VERSION, state: result.result === 'ignored' ? 'ignored' : 'pending', revision: 1, fields: this.vault.seal(draft, _id), source: this.vault.seal(sourceDraft, _id + ':source'), mode: config.mode, createdAt: this.now(), updatedAt: this.now(), events: [{ action: 'generated', at: this.now() }] } }, { upsert: true });
+        await this.col('drafts').updateOne({ _id, ...scope }, { $setOnInsert: { ...scope, jid: job.jid, messageIds: ids, fingerprint: hash(ids), ...(summaryHash ? { sourceSuggestionMessageHash: summaryHash } : {}), ...(candidateDraftIds.length ? { candidateDraftIds, reconciliationRequired: true } : {}), ...(suggestedFollowupIds.length ? { suggestedFollowupIds } : {}), analyzerVersion: ANALYZER_VERSION, groupingVersion: GROUPING_VERSION, state: result.result === 'ignored' ? 'ignored' : 'pending', revision: 1, fields: this.vault.seal(draft, _id), source: this.vault.seal(sourceDraft, _id + ':source'), mode: config.mode, createdAt: this.now(), updatedAt: this.now(), events: [{ action: 'generated', at: this.now() }] } }, { upsert: true });
       }
     }
   }

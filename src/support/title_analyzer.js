@@ -4,6 +4,32 @@ const { fail, text } = require('./core');
 const { resolveOpenAiApiKey } = require('../../ai_key_router');
 
 const COST_OPTIMIZED_TASK_TENANTS = new Set(['ALSO', 'DEMJG', 'SANA', 'GUJO', 'HEMO']);
+function summaryTranscript(messages, grounded) {
+  const lines = messages.map((message, i) => {
+    const time = message.at instanceof Date ? message.at.toISOString() : message.at || '';
+    return { label: `[${i}] ${time} ${message.fromMe ? 'OPERADOR' : 'CLIENTE'}: `, text: message.text };
+  });
+  const transcript = lines.map(line => line.label + line.text).join('\n');
+  if (grounded && transcript.length > 100000) fail('conversation_window_too_large', 422);
+  if (grounded || transcript.length <= 30000) return transcript;
+
+  // Keep every turn within the existing prompt budget. Short turns get their
+  // full text; the remaining space is shared across longer messages.
+  let available = 30000 - lines.reduce((size, line) => size + line.label.length + 1, -1);
+  const lengths = lines.map(line => line.text.length).sort((a, b) => a - b);
+  let cap;
+  for (const [i, length] of lengths.entries()) {
+    cap = Math.floor(available / (lengths.length - i));
+    if (length > cap) break;
+    available -= length;
+  }
+  if (cap < 3) fail('conversation_window_too_large', 422);
+  return lines.map(({ label, text }) => {
+    if (text.length <= cap) return label + text;
+    const head = Math.ceil((cap - 1) / 2);
+    return label + text.slice(0, head) + '…' + text.slice(-(cap - 1 - head));
+  }).join('\n');
+}
 function groupingFormat(model, length) {
   if (!/^gpt-4o-mini(?:-|$)/.test(model)) return { type: 'json_object' };
   return { type: 'json_schema', json_schema: { name: 'support_objectives', strict: true, schema: {
@@ -94,14 +120,12 @@ function asistoTitleAnalyzer(env = process.env, { runtimeFor = tenantId => requi
     // configura aparte para no alterar pedidos, ayuda ni el bot conversacional.
     const model = resolveTasksModel(config, env, context.tenantId);
     const grounded = COST_OPTIMIZED_TASK_TENANTS.has(String(context.tenantId || '').toUpperCase());
-    const fullTranscript = messages.map((m, i) => `[${i}] ${m.at || ''} ${m.fromMe ? 'OPERADOR' : 'CLIENTE'}: ${m.text}`).join('\n');
-    if (grounded && fullTranscript.length > 100000) fail('conversation_window_too_large', 422);
-    const transcript = grounded ? fullTranscript : fullTranscript.slice(-30000);
+    const transcript = summaryTranscript(messages, grounded);
     const response = await clientFor(apiKey).chat.completions.create({
       model,
       ...(/^gpt-4o-mini(?:-|$)/.test(model) ? { temperature: 0 } : {}),
       messages: [
-        { role: 'system', content: 'Analizá una conversación cronológica de soporte y respondé únicamente JSON válido con {"subject":"...","description":"..."}. subject: nombre concreto de la tarea, máximo 80 caracteres; no copies una frase textual ni incluyas nombres, saludos o fechas. description: resumen operativo breve, sin copiar la conversación; explicá el problema o pedido, el contexto relevante, lo realizado y sólo lo que realmente queda pendiente al final. Los mensajes más recientes prevalecen sobre pasos anteriores: si después se confirma "ya está", "listo", "resuelto", una solución equivalente, o el cliente agradece sin formular otro pedido, indicá que quedó resuelto y no digas que se espera respuesta. No inventes datos. Máximo 700 caracteres.' },
+        { role: 'system', content: 'Analizá una conversación cronológica de soporte y respondé únicamente JSON válido con {"subject":"...","description":"..."}. subject: nombre concreto de la tarea, máximo 80 caracteres; no copies una frase textual ni incluyas nombres, saludos o fechas. description: resumen operativo breve, sin copiar la conversación; explicá el problema o pedido, el contexto relevante, lo realizado y sólo lo que realmente queda pendiente al final. Tomá el pedido de toda la conversación, aunque termine con un saludo o agradecimiento. Una confirmación de trabajo realizado actualiza el estado del pedido. No inventes datos. Máximo 700 caracteres.' },
         ...(grounded ? [{ role: 'system', content: GROUNDED_SUMMARY }] : []),
         { role: 'user', content: transcript },
       ].filter((message, index) => !grounded || index !== 0),

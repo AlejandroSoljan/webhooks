@@ -52,3 +52,27 @@ test('tasks default to gpt-4o-mini without inheriting the conversational model',
   await analyzer.run([{ fromMe:false, text:'No imprime' }], { tenantId:'ALSO' });
   assert.equal(request.model, 'gpt-4o-mini');
 });
+
+test('a long burst retains the opening request, intermediate turns and final acknowledgement', async () => {
+  const messages = [
+    { text: 'Necesito recuperar el stock' },
+    { fromMe: true, text: 'Inicio del detalle ' + 'x'.repeat(19500) + ' fin del detalle' },
+    { text: 'La sucursal afectada es la segunda' },
+    { text: 'Inicio del informe ' + 'y'.repeat(19500) + ' fin del informe' },
+    { text: 'Gracias' },
+  ];
+  let transcript;
+  const analyzer = asistoTitleAnalyzer({ OPENAI_API_KEY_TAREAS_WS: 'fixture-key' }, {
+    runtimeFor: async () => ({}), configFor: async () => ({}),
+    clientFor: () => ({ chat: { completions: { create: async input => {
+      transcript = input.messages.at(-1).content;
+      return { choices: [{ message: { content: '{"subject":"Stock","description":"Recuperar stock"}' } }] };
+    } } } }),
+  });
+  for (const tenantId of ['SANA', 'OTHER']) {
+    await analyzer.run(messages, { tenantId });
+    for (const phrase of ['Necesito recuperar', 'Inicio del detalle', 'fin del detalle', 'La sucursal', 'Inicio del informe', 'fin del informe', 'Gracias']) assert.ok(transcript.includes(phrase), phrase);
+    assert.equal(transcript.split('\n').length, messages.length);
+    if (tenantId === 'OTHER') assert.ok(transcript.length <= 30000);
+  }
+});

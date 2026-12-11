@@ -226,6 +226,80 @@ test('debounce, outgoing context, replay and overlapping history produce one dra
   assert.equal(await service.col('usage').countDocuments({ kind: 'analysis' }), 1);
 });
 
+test('burst deadlines are bounded per owner and chat, including arrivals during analysis', async () => {
+  const owner = { ...scope, tenantId: 'SANA' };
+  await db.collection('users').updateOne({ _id: new ObjectId(scope.userId) }, { $set: { tenantId: 'SANA' } });
+  const send = (account, id, text, seconds) => service.ingest(account, message(id, seconds, { text }));
+  const start = +now;
+  for (const account of [owner, other]) await send(account, 'request', 'Necesito instalar Manager', 0);
+  now = new Date(start + 120000);
+  await Promise.all([send(owner, 'detail', 'En la PC del local', 1), send(owner, 'thanks', 'Gracias', 2)]);
+  now = new Date(start + 180000);
+  let injected = false;
+  service.titleAnalyzer = { run: async rows => {
+    if (!injected) {
+      injected = true;
+      assert.deepEqual(rows.map(row => row.id), ['request', 'detail', 'thanks']);
+      await send(owner, 'second', 'Otra consulta: necesito actualizar el stock', 3);
+      const running = await service.col('jobs').findOne(owner);
+      assert.equal(running.state, 'processing');
+      assert.equal(await service.runOne(async () => {}, owner), false);
+    }
+    return { model: 'fixture', subject: rows[0].text, description: rows.map(row => row.text).join(' ') };
+  } };
+  await service.runOne(async () => {}, owner);
+  const first = await service.col('drafts').findOne(owner);
+  assert.equal(first.messageIds.length, 3);
+  const pending = await service.col('jobs').findOne(owner);
+  assert.equal(pending.state, 'pending');
+  assert.equal(+pending.dueAt, +now + 180000);
+  await service.runOne(async () => {}, other);
+  assert.equal((await service.col('drafts').findOne(other)).messageIds.length, 1);
+  now = new Date(+pending.dueAt);
+  await service.runOne(async () => {}, owner);
+  const saved = await service.col('drafts').find(owner).toArray();
+  assert.deepEqual(saved.map(row => row.messageIds.length).sort(), [1, 3]);
+  assert.equal(new Set(saved.flatMap(row => row.messageIds)).size, 4);
+  assert.equal((await service.col('jobs').findOne(owner)).state, 'done');
+  await send(owner, 'thanks', 'Gracias', 2);
+  await send(other, 'request', 'Necesito instalar Manager', 0);
+  assert.equal(await service.col('jobs').countDocuments({ state: 'pending' }), 0);
+});
+
+test('a live notification activates an archived history message once', async () => {
+  const row = message('archive-first', 0, { at: new Date(+now - 30 * 86400000) });
+  await service.ingest(scope, row, { historical: true });
+  assert.equal(await service.col('jobs').countDocuments(scope), 0);
+  await service.ingest(scope, row);
+  now = new Date(+now + 180000);
+  await service.runOne(async () => {}, scope);
+  const [first] = await service.listDrafts(scope);
+  assert.equal(first.messageIds.length, 1);
+  assert.equal((await service.col('messages').findOne(scope)).historical, false);
+  await service.ingest(scope, row, { historical: true });
+  assert.equal(await service.col('jobs').countDocuments({ ...scope, state: 'pending' }), 0);
+});
+
+test('one rejected summary cannot hide a separate request in the same burst', async () => {
+  await service.ingest(scope, message('printing'));
+  await service.ingest(scope, message('stock', 1, { text: 'Otra consulta: necesito actualizar el stock' }));
+  service.titleAnalyzer = { run: async rows => {
+    if (rows[0].id === 'printing') throw Object.assign(new Error('invalid summary'), { code: 'task_assessment_invalid' });
+    return { subject: rows[0].text, description: rows[0].text, model: 'fixture' };
+  } };
+  now = new Date(+now + 180000);
+  await service.runOne(async () => {}, scope);
+  const drafts = await service.listDrafts(scope);
+  assert.equal(drafts.length, 2);
+  const fallback = drafts.find(row => row.fields.assessment?.source === 'conversation_evidence');
+  assert.equal(fallback.fields.assessment.reason, 'task_assessment_invalid');
+  assert.match(fallback.fields.description, /Manager no imprime/);
+  assert.equal(fallback.fields.status, 'Nuevo');
+  assert.equal(fallback.state, 'pending');
+  assert.ok(drafts.some(row => row.fields.subject.includes('stock')));
+  assert.equal((await service.col('jobs').findOne(scope)).state, 'done');
+  assert.equal(await service.summarizeDraft(scope, fallback._id), false);
+});
 test('ambiguous saved ownership surfaces new evidence without reopening old tickets', async () => {
   const [first] = await processMessages([message('old-a')]);
   await service.ingest(scope, message('old-b', 10));
