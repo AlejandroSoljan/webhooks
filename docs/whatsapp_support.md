@@ -1,6 +1,14 @@
 <!-- Asisto | Version: 5.00.178 | Fecha: 2026-09-20 -->
 # Tickets desde WhatsApp: agente personal en cada PC
 
+## Detección de pedidos en tandas
+
+El primer mensaje elegible de cada chat abre la ventana configurada para detectar tareas. Cuando vence, el análisis lee los mensajes elegibles del chat en orden. Los mensajes recibidos mientras se analiza reservan otra pasada. Cada pasada conserva la relación entre el ID de WhatsApp y su evidencia. Una notificación en vivo también puede activar un mensaje que llegó primero como histórico. Una repetición de la misma notificación se reconoce por su ID, usuario y dominio.
+
+Si el analizador devuelve un título inválido o atribuye un cierre sin respaldo, se genera un borrador revisable con la evidencia de la conversación y el estado calculado a partir de los mensajes. Las revisiones masivas de borradores existentes siguen validando el conjunto antes de modificarlo. El generador de resúmenes mantiene representados el pedido inicial, las intervenciones intermedias y la respuesta final dentro del presupuesto de contexto de cada modelo.
+
+La conexión del agente, la recepción de mensajes y la creación del borrador se comprueban por separado. El latido verifica que la PC se comunica con Asisto. La última fecha recibida y los IDs de mensajes vinculados a borradores permiten verificar los otros dos pasos.
+
 ## Vinculación desde la página web
 
 Desde Chrome en la PC del agente, ingresá con el usuario del dominio del teléfono y abrí [Mi WhatsApp](https://asistobot.com.ar/admin/support?view=connection). Al pulsar **Vincular / reconectar**, la página consulta el agente local. Si la instalación está asociada a un dominio, comprueba el dominio de la sesión y solicita el código con la identidad del usuario. La aprobación inicia WhatsApp y el panel muestra el QR cuando el teléfono necesita vinculación. Un agente anterior que entrega el código en la primera consulta sigue siendo compatible.
