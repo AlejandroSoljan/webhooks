@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.072 | Fecha: 2026-09-09
+// Asisto | Version: 5.00.364 | Fecha: 2026-12-14
 const { test, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
@@ -65,6 +65,18 @@ test('approved Baileys token reaches the extension API without opening a web log
   assert.equal(response.status, 200);
   assert.equal((await response.json()).tenantId, 'a');
 });
+test('local transcription endpoints reach device-token auth instead of the browser login redirect', async () => {
+  for (const [route, body] of [
+    ['/transcription/settings', { mode: 'local' }],
+    ['/transcription/next', {}],
+    ['/transcription/complete', {}],
+  ]) {
+    const response = await call(route, body);
+    assert.equal(response.status, 401, route);
+    assert.deepEqual(response.body, { error: 'device_unauthorized' }, route);
+  }
+});
+
 test('two PCs belonging to different users run concurrently with isolated leases and jobs', async () => {
   const ha = await register('a'), hb = await register('b');
   assert.equal((await call('/heartbeat', {}, ha)).status, 200);
