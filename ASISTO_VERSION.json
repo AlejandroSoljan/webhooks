@@ -1,8 +1,8 @@
 {
   "proyecto": "Asisto Webhooks",
-  "version": "5.00.362",
+  "version": "5.00.363",
   "fecha": "2026-12-14",
-  "rama": "codex/whatsapp-visible-capture-20261214",
+  "rama": "codex/reconcile-prod-release-20261214",
   "politica": "Los archivos de codigo y documentacion llevan cabecera. JSON, binarios e imagenes se registran aqui para preservar su formato.",
   "date": "2026-12-14"
 }

@@ -1,5 +1,5 @@
 @echo off
-rem Asisto | Version: 5.00.306 | Fecha: 2026-10-22
+rem Asisto | Version: 5.00.363 | Fecha: 2026-12-14
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Actualizar.ps1"
 set "ASISTO_UPDATE_EXIT=%ERRORLEVEL%"
 echo.

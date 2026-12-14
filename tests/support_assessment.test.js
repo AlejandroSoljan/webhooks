@@ -22,8 +22,9 @@ test('closed assessment requires an exact completion quote and rejects contradic
  assert.throws(()=>summaryDecision({...p,resolutionMessage:2,resolutionQuote:'Muchas gracias'},m),/task_assessment_invalid/);
  assert.throws(()=>summaryDecision({...p,description:'Sin confirmación de resolución.'},m),/task_assessment_invalid/);
 });
-test('repair never accepts edited, dismissed, saved or uncertain drafts',()=>{
+test('repair accepts account consolidation but never edited, dismissed, saved or uncertain drafts',()=>{
  const row={state:'pending',events:[{action:'generated'}]};assert.equal(repairable(row),true);
+ assert.equal(repairable({...row,events:[{action:'support_account_consolidated'}]}),true);
  for(const change of [{events:[{action:'edited',by:'user'}]},{state:'ignored'},{hubspot:{ticketId:'42'}},{hubspot:{state:'saved'}},{hubspot:{state:'uncertain'}}])assert.equal(repairable({...row,...change}),false);
 });
 test('objective review joins followup blocks, retains unrelated task and meters both calls',async()=>{

@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.307 | Fecha: 2026-10-22
+// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
 const { normalize, conversationResolved, fail } = require('./core');
 function contextOnly(messages) {
   return messages.length > 0 && messages.every(m => {
@@ -31,7 +31,7 @@ function summaryDecision(parsed, messages) {
   return { status: parsed.status, assessment: { version: 'task-assessment-v1', resolutionMessage: index ?? null, resolutionQuote: quote || null } };
 }
 function repairable(row) {
-  const allowed = new Set(['generated','source_changed','tasks_merged','changed_source_summarized_ai','history_import_archived','title_regenerated_ai','description_summarized_ai']);
+  const allowed = new Set(['generated','source_changed','tasks_merged','changed_source_summarized_ai','history_import_archived','title_regenerated_ai','description_summarized_ai','support_account_consolidated']);
   return row && !['merged','ignored'].includes(row.state) && !row.hubspot?.ticketId &&
     !['saved','sending','uncertain'].includes(row.hubspot?.state) &&
     Array.isArray(row.events) && row.events.every(e => !e.by && allowed.has(e.action));

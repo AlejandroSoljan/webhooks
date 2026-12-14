@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.267 | Fecha: 2026-09-29
+// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
 // Additive, repeatable migration. No writes to existing Asisto collections.
 const indexes = {
   support_devices: [{ key: { code: 1 }, unique: true, name: 'pairing_code' }, { key: { tenantId: 1, userId: 1 }, unique: true, partialFilterExpression: { state: 'approved' }, name: 'active_owner' }, { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'expiry' }],
@@ -16,6 +16,7 @@ const indexes = {
   support_integrations: [{ key: { tenantId: 1 }, unique: true, name: 'tenant' }],
   support_mail_settings: [{ key: { tenantId: 1, userId: 1 }, unique: true, name: 'owner' }],
   support_mail_attempts: [{ key: { tenantId: 1, userId: 1, at: -1 }, name: 'owner_recent' }, { key: { tenantId: 1, userId: 1, draftId: 1, at: -1 }, name: 'task_history' }],
+  support_local_transcriptions: [{ key: { tenantId: 1, userId: 1, state: 1, createdAt: 1 }, name: 'owner_queue' }],
   support_leases: [],
 };
 async function migrate(db) {

@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.362 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
 (() => {
   let chats = [], knownChats = [], owner = '', timer, stopped = false, currentJid = '', currentName = '', taskData = { tasks: [], messages: [] }, anchorId = '';
   const remembered = new Map(), syncedAgenda = new Map(), addressBook = new Map(), addressAliases = new Map(), selected = new Map(), controls = new Map();

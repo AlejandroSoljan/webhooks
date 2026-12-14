@@ -1,4 +1,4 @@
-# Asisto | Version: 5.00.362 | Fecha: 2026-12-14
+# Asisto | Version: 5.00.363 | Fecha: 2026-12-14
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $repo 'extensions/whatsapp-support'
