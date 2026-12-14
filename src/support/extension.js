@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.130 | Fecha: 2026-09-10
+// Asisto | Version: 5.00.361 | Fecha: 2026-12-14
 const express = require('express');
 const crypto = require('node:crypto');
 const { ObjectId } = require('mongodb');
@@ -115,7 +115,35 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     for (const task of tasks) for (const messageId of task.messageIds) {
       const list = assignments.get(messageId) || []; list.push({ draftId: task.id, shortId: task.shortId, subject: task.subject, status: task.status, ticketId: task.ticketId }); assignments.set(messageId, list);
     }
-    return { jid, tasks: tasks.map(({ messageIds, ...task }) => task), messages: rows.map(row => ({ waId: row.id, at: row.at, fromMe: !!row.fromMe, audio: !!row.audio, seconds: row.audio?.seconds || 0, assignments: assignments.get(row._id) || [] })) };
+    return { jid, tasks: tasks.map(({ messageIds, ...task }) => task), messages: rows.map(row => ({ waId: row.id, at: row.at, fromMe: !!row.fromMe, audio: !!row.audio, seconds: row.audio?.seconds || 0, queued: !!row.queued, assignments: assignments.get(row._id) || [] })) };
+  }));
+  router.post('/messages/visible', route(async (req, s, scope) => {
+    const jid = text(req.body.jid, 200), name = text(req.body.name || '', 200);
+    if (!/^(?:[^@]+@(s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us)$/.test(jid)) fail('invalid_jid');
+    if (!Array.isArray(req.body.messages) || req.body.messages.length > 8) fail('invalid_visible_messages');
+    const contact = await s.col('contacts').findOne({ ...scope, $or: [{ jid }, { aliases: jid }] });
+    const canonicalJid = contact?.jid || jid;
+    const contactJids = [...new Set([jid, canonicalJid, ...(contact?.aliases || [])])];
+    const now = +s.now(), oldest = now - 48 * 60 * 60 * 1000, accepted = [], seen = new Set();
+    for (const input of req.body.messages) {
+      if (!input || typeof input !== 'object' || input.jid !== jid || typeof input.fromMe !== 'boolean') continue;
+      const id = text(input.id, 200), body = text(input.text, 3000), at = new Date(input.at);
+      if (!id || !body || !Number.isFinite(+at) || +at < oldest || +at > now + 300000) continue;
+      const key = `${id}:${input.fromMe}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const existingIds = contactJids.map(contactJid => scopedId(scope, 'message', contactJid, id, input.fromMe));
+      if (await s.col('messages').findOne({ ...scope, _id: { $in: existingIds } }, { projection: { _id: 1 } })) continue;
+      accepted.push({ id, jid: canonicalJid, at, fromMe: input.fromMe, text: body, source: 'whatsapp-web-visible' });
+    }
+    if (name) await s.col('contacts').updateOne(
+      { _id: scopedId(scope, 'contact', canonicalJid), ...scope },
+      { $set: { jid: canonicalJid, name, source: 'whatsapp-web', updatedAt: s.now() }, $addToSet: { aliases: { $each: [jid, canonicalJid] } } },
+      { upsert: true }
+    );
+    const results = [];
+    for (const message of accepted) results.push(await s.ingest(scope, message, { historical: false }));
+    return { accepted: results.filter(result => !result.ignored && !result.duplicate).length, received: accepted.length };
   }));
   router.post('/messages/assign', route((req, s, scope) => s.assignMessages(scope, req.body)));
   router.get('/contact-control', route(async (req, s, scope) => {

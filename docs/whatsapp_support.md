@@ -3,6 +3,8 @@
 
 ## Detección de pedidos en tandas
 
+Extensión 1.0.77 / backend 5.00.361 agrega una ruta de respaldo cuando Baileys no entrega mensajes de texto nuevos: al abrir un chat, la extensión envía por su sesión autenticada lotes de hasta 8 mensajes recientes del contenido visible, sólo con fecha/hora visible y de las últimas 48 horas. El backend valida el JID, ámbito de usuario y dominio, límite de texto y fecha; omite IDs ya recibidos en el JID original o sus alias, conserva exclusiones y encola los nuevos mediante el agrupador normal. Si Baileys entrega más tarde una copia con otro ID, se reconcilia por texto, dirección y hora próxima, sin crear otra evidencia. No lee chats cerrados ni historial no visible. Los audios sin transcripción visible continúan dependiendo de Baileys. Las casillas muestran un estado ámbar de análisis mientras el mensaje está en cola y luego la tarea real asignada; no se marcan como seleccionados para una operación manual.
+
 Al reconectar una sesión con seguimiento establecido, la ventana de recuperación incluye hasta diez días anteriores para recibir mensajes fuera de orden entre chats. Se respeta el inicio del seguimiento y cada ID conserva su asignación. Una desconexión más prolongada mantiene el punto de reanudación anterior cuando corresponde.
 
 Para agrupar conversaciones largas, el analizador asigna hasta 40 mensajes por consulta y revisa los objetivos de todos los bloques juntos. Los tickets conservan los índices e identificadores originales.

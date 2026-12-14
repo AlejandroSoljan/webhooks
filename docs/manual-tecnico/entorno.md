@@ -60,7 +60,7 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `FLETEROS_TERCEROS_API_TOKEN` | [fleteros_viajes_panel.js:2624](../../fleteros_viajes_panel.js#L2624) |
 | `FLETEROS_TERCEROS_API_URL` | [fleteros_viajes_panel.js:1895](../../fleteros_viajes_panel.js#L1895); [fleteros_viajes_panel.js:2612](../../fleteros_viajes_panel.js#L2612) |
 | `GOOGLE_MAPS_API_KEY` | [logic.js:36](../../logic.js#L36) |
-| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | [help_tool.js:448](../../help_tool.js#L448); [help_tool.js:561](../../help_tool.js#L561); [help_tool.js:2367](../../help_tool.js#L2367) |
+| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | [help_tool.js:448](../../help_tool.js#L448); [help_tool.js:561](../../help_tool.js#L561); [help_tool.js:2382](../../help_tool.js#L2382) |
 | `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` | [help_tool.js:562](../../help_tool.js#L562) |
 | `GRAPH_API_VERSION` | [logic.js:20](../../logic.js#L20); [wa_inbox_panel.js:18](../../wa_inbox_panel.js#L18) |
 | `GRAPH_VERSION` | [logic.js:21](../../logic.js#L21) |
@@ -142,7 +142,7 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `SUPPORT_ENCRYPTION_KEYS` | [src/support/crypto.js:36](../../src/support/crypto.js#L36); [src/support/crypto.js:37](../../src/support/crypto.js#L37) |
 | `SUPPORT_HUBSPOT_ENABLED` | [src/support/routes.js:16](../../src/support/routes.js#L16) |
 | `SUPPORT_PUBLIC_ORIGIN` | [src/support/config.js:8](../../src/support/config.js#L8) |
-| `SUPPORT_TASK_MODEL` | [src/support/title_analyzer.js:43](../../src/support/title_analyzer.js#L43) |
+| `SUPPORT_TASK_MODEL` | [src/support/title_analyzer.js:69](../../src/support/title_analyzer.js#L69) |
 | `SUPPORT_TRANSCRIBER_MODEL` | [src/support/baileys.js:162](../../src/support/baileys.js#L162); [src/support/transcriber.js:12](../../src/support/transcriber.js#L12) |
 | `SUPPORT_TRANSCRIBER_TOKEN` | [src/support/baileys.js:164](../../src/support/baileys.js#L164) |
 | `SUPPORT_TRANSCRIBER_URL` | [src/support/baileys.js:159](../../src/support/baileys.js#L159); [src/support/baileys.js:160](../../src/support/baileys.js#L160); [src/support/transcriber.js:11](../../src/support/transcriber.js#L11) |

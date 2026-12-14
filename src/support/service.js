@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.292 | Fecha: 2026-10-14
+// Asisto | Version: 5.00.361 | Fecha: 2026-12-14
 const crypto = require('node:crypto');
 const taskGrouping = require('./task_grouping');
 const { fail, scopedId, hash, settings, excluded, groupTasks, analyze, ANALYZER_VERSION, GROUPING_VERSION, text, range } = require('./core');
@@ -153,6 +153,20 @@ class SupportService {
   async ingest(scope, message, { historical = false } = {}) {
     const config = await this.config(scope);
     if (!/^(?:[^@]+@(s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us)$/.test(String(message?.jid || '')) || !message.id || !Number.isFinite(+message.at) || message.at > new Date(+this.now() + 300000)) return { ignored: true };
+    if (message.source !== 'whatsapp-web-visible' && typeof message.text === 'string' && message.text.trim()) {
+      const start = new Date(+message.at - 90000), end = new Date(+message.at + 90000);
+      const visibleRows = await this.col('messages').find({ ...scope, jid: message.jid, fromMe: !!message.fromMe, source: 'whatsapp-web-visible', at: { $gte: start, $lte: end } }).limit(20).toArray();
+      const normalizeVisibleText = value => String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+      for (const visible of visibleRows.sort((a, b) => Math.abs(+new Date(a.at) - +new Date(message.at)) - Math.abs(+new Date(b.at) - +new Date(message.at)))) {
+        const visiblePayload = this.vault.open(visible.payload, visible._id);
+        if (!visiblePayload?.text || normalizeVisibleText(visiblePayload.text) !== normalizeVisibleText(message.text)) continue;
+        const reconciled = await this.col('messages').updateOne(
+          { _id: visible._id, ...scope, source: 'whatsapp-web-visible' },
+          { $set: { id: message.id, source: 'baileys-visible-reconciled', baileysReceivedAt: this.now() } }
+        );
+        if (reconciled.matchedCount) return { id: visible._id, duplicate: true, reconciled: true };
+      }
+    }
     const taskExcluded = await this.excludedChat(scope, message, config);
     const _id = scopedId(scope, 'message', message.jid, message.id, !!message.fromMe);
     const { text: content = '', raw = null, ...metadata } = message;
