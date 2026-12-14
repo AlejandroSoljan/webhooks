@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.277 | Fecha: 2026-10-02
+// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
 const $ = id => document.getElementById(id);
 document.querySelector('.brand img').title = 'Asisto · Extensión ' + (chrome.runtime.getManifest?.().version || '1.0.65');
 let owner = '', session, current, metadata, connection, tabId, busy = false, selectionGeneration = 0, refreshGeneration = 0, companyTimer, companyGeneration = 0;

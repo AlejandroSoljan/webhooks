@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.075 | Fecha: 2026-09-09
+// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
 const express = require('express');
 const { randomBytes } = require('node:crypto');
 const { ObjectId } = require('mongodb');
@@ -174,6 +174,14 @@ function createDeviceRouter({ getService, publicOrigin }) {
       await s.col('contacts').updateOne({ _id: scopedId(ctx.scope, 'contact', jid), ...ctx.scope }, { $set: { jid, name, aliases: [...new Set([jid, ...aliases])], source: 'whatsapp', updatedAt: s.now() } }, { upsert: true });
     }
     return { accepted: req.body.contacts.length };
+  }));
+  router.post('/transcription/settings', route(async (req, s) => {
+    const ctx = await context(req, s);
+    return require('./local_transcription').settings(s, ctx.scope, req.body);
+  }));
+  for (const action of ['next', 'complete']) router.post('/transcription/' + action, route(async (req, s) => {
+    const ctx = await context(req, s); await assertLease(s, ctx);
+    return require('./local_transcription')[action](s, ctx.scope, req.body);
   }));
   router.post('/work', route(async (req, s) => {
     const ctx = await context(req, s); await assertLease(s, ctx);

@@ -1,0 +1,7 @@
+# Registro histórico de transcripción local (validada originalmente en 5.00.360 / extensión 1.0.73)
+
+79 pruebas focalizadas aprobadas: servicio, aislamiento, API bloqueada, controles locales, extensión y agente. Prueba real del instalador con assets fijados y SHA-256, seguida de transcripción offline en Windows x64: «La impresora no funcionaba. Listo, ya está solucionado. Configuré el sistema y ahora imprime correctamente.» Audio sintético SAPI Helena, sin datos de clientes ni API. No equivale a prueba física en todas las PCs.
+
+Python embebido 3.12.10 x64, paquetes fijados en desktop/support/transcription-runtime-lock.txt. PyAV 16.0.1: la versión 19 fue descartada por incompatibilidad con faster-whisper. ZIP runtime final -2, hash registrado en transcription-assets.json. Modelo oficial Systran Small, revisión y SHA fijados; tamaño y SHA LFS verificados. Python, paquetes y licencias incluidos en runtime.
+
+La publicación original fue parcial sobre el release 260e3afc08e6-auto-pKZwrZRu, conservando módulos ajenos. Este archivo es un registro de aquella comprobación, no un procedimiento de despliegue. El runtime grande se distribuye como descarga pública y no se guarda en Git. El instalador completo actual incluye Extension/. No activa el modo local ni descarga el modelo automáticamente. El usuario activa y descarga el modelo desde Configuración. El análisis de tareas sigue usando IA facturable.

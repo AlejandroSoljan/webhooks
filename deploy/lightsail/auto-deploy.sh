@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Asisto | Version: 5.00.363 | Fecha: 2026-12-14
 set -euo pipefail
 
 # Poll GitHub from the Lightsail host. No inbound webhook or GitHub SSH key is needed.
@@ -37,7 +38,8 @@ fingerprint() {
 
 review_dir=/var/lib/asisto-review
 pending_manifest=
-trap 'if [[ -n "$pending_manifest" ]]; then rm -f -- "$pending_manifest"; fi' EXIT
+pending_runtime_asset=
+trap 'if [[ -n "$pending_manifest" ]]; then rm -f -- "$pending_manifest"; fi; if [[ -n "$pending_runtime_asset" ]]; then rm -f -- "$pending_runtime_asset"; fi' EXIT
 prepare_manifest() {
   local release="$1"
   install -d -o root -g manager-go-dev -m 0750 "$review_dir"
@@ -85,6 +87,27 @@ if git -C "$source_dir" cat-file -e "$sha:data/articulos_rodaven.txt" 2>/dev/nul
   paths+=(data/articulos_rodaven.txt)
 fi
 git -C "$source_dir" archive "$sha" -- "${paths[@]}" | tar -xf - -C "$candidate"
+# The Windows transcription runtime is a pinned 100 MB release asset, not Git
+# source. Keep one verified copy outside releases and carry it forward.
+runtime_manifest="$candidate/desktop/support/transcription-assets.json"
+runtime_rel=static/downloads/AsistoTranscriptionRuntime-win-x64-2.zip
+if [[ -f "$runtime_manifest" ]]; then
+  runtime_sha=$(node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).runtime.sha256)" "$runtime_manifest")
+  [[ "$runtime_sha" =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid pinned transcription runtime checksum" >&2; exit 1; }
+  runtime_store=/var/lib/asisto/static-assets/AsistoTranscriptionRuntime-win-x64-2.zip
+  install -d -o root -g root -m 0750 "$(dirname "$runtime_store")"
+  if [[ ! -f "$runtime_store" ]]; then
+    runtime_source="$previous/$runtime_rel"
+    [[ -f "$runtime_source" ]] || { echo "Pinned transcription runtime is missing from the active release" >&2; exit 1; }
+    [[ "$(sha256sum "$runtime_source" | cut -d' ' -f1)" == "$runtime_sha" ]] || { echo "Active transcription runtime checksum does not match Git" >&2; exit 1; }
+    pending_runtime_asset=$(mktemp "$runtime_store.XXXXXXXX")
+    install -o root -g root -m 0644 "$runtime_source" "$pending_runtime_asset"
+    mv -Tf -- "$pending_runtime_asset" "$runtime_store"
+    pending_runtime_asset=
+  fi
+  [[ "$(sha256sum "$runtime_store" | cut -d' ' -f1)" == "$runtime_sha" ]] || { echo "Persistent transcription runtime checksum mismatch" >&2; exit 1; }
+  install -D -o asisto -g asisto -m 0644 "$runtime_store" "$candidate/$runtime_rel"
+fi
 chown -R asisto:asisto "$candidate"
 install -d -o asisto -g asisto -m 0750 /var/lib/asisto/npm-cache
 install -d -o asisto -g asisto -m 0750 /var/lib/asisto/mongodb-binaries
