@@ -1,10 +1,12 @@
-// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
 const { normalize, conversationResolved, fail } = require('./core');
 function contextOnly(messages) {
   return messages.length > 0 && messages.every(m => {
     const t = normalize(m.text).replace(/["“”]/g, '');
     return !t || (m.fromMe && /^este es un mensaje automatico[\s.!:]*estoy fuera de mi horario laboral/.test(t)) ||
-      /^(?:prueba|test|hola|hola ale|buen dia|buenos dias|buenas tardes|buenas noches|ok|oka|okaa|dale|dale dale|gracias|muchas gracias|perfecto|joya)[\s!.,:;]*$/.test(t) || /^[\s\p{P}\p{S}]+$/u.test(t);
+      /^(?:prueba|test|hola|hola ale|buen dia|buenos dias|buenas tardes|buenas noches|ok|oka|okaa|dale|dale dale|gracias|muchas gracias|perfecto|joya)[\s!.,:;]*$/.test(t) ||
+      /^(?:(?:ah|ha)[\s,]+)?(?:listo|ya esta)(?:[\s,]+(?:joya|gracias|muchas gracias))?[\s!.,:;]*$/.test(t) ||
+      /^[\s\p{P}\p{S}]+$/u.test(t);
   });
 }
 function summaryDecision(parsed, messages) {

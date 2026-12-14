@@ -341,6 +341,8 @@ Desde agente 4.05.17, `api_mensajes_limite_unidad=clientes` interpreta `api_mens
 
 **Mercado Pago: primera etapa de preparación y pruebas disponible** en `/admin/billing`, sólo superadmin. Guarda configuración por titular y agrupa dominios asociados; incluye adhesión, consulta, cancelación y verificación de pagos exclusivamente con cuentas de prueba. No existen débitos productivos habilitados ni cierre de facturas. Consultar [manual de suscripciones](suscripciones-mercadopago.md) para APIs, variables, pruebas y pendientes. Antes de cobros reales deben completarse liquidación mensual inmutable, cotización congelada, consentimiento, conciliación de períodos y programación segura del importe variable. Nunca confiar en el total enviado por el navegador.
 
+La [continuidad del análisis y la recuperación de audios](whatsapp_support.md#continuidad-del-análisis-y-recuperación-de-audios) documentan qué se procesa cuando un audio no está disponible, cómo se solicita al agente local y cómo se actualiza el panel.
+
 ## 14. APIs y ejemplos
 
 ### Clasificación de acceso

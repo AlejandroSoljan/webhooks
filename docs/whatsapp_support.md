@@ -1,6 +1,16 @@
 <!-- Asisto | Version: 5.00.364 | Fecha: 2026-12-14 -->
 # Tickets desde WhatsApp: agente personal en cada PC
 
+## Continuidad del análisis y recuperación de audios
+
+Cuando el transcriptor local informa un fallo o el audio tampoco está disponible para descargar, Asisto analiza los mensajes que sí pudo leer. Si el agente todavía está transcribiendo, espera los reintentos normales de la cola y luego avanza con la evidencia disponible. La nota queda en WhatsApp y su transcripción sigue disponible para reintentar. Un audio sin texto por sí solo no genera una tarea. Si más adelante llega la transcripción, el chat se analiza otra vez con esa evidencia.
+
+Baileys continúa recibiendo los chats habilitados. Si la extensión 1.0.80 ve una nota de voz reciente que falta en Asisto, solicita al agente de esa PC una copia por su ID de WhatsApp. El agente la pide al teléfono vinculado y procesa la respuesta por la cola habitual. En los grupos usa el identificador real del participante cuando WhatsApp Web lo muestra. El pedido está limitado por cuenta y por mensaje. WhatsApp puede tardar en devolver la nota o no tenerla disponible.
+
+El panel actualiza las tareas del chat abierto con su consulta periódica y conserva el borrador en edición. El índice y el panel usan los vínculos guardados entre teléfono e identificador de WhatsApp dentro del mismo usuario. Si los vínculos discrepan, Asisto muestra solo los datos del identificador exacto.
+
+En una PC ya vinculada, ejecutar Actualizar.cmd del paquete 5.00.365 copia el agente y la extensión a sus carpetas actuales. Luego recargar Asisto en chrome://extensions y WhatsApp Web. El perfil y la cola siguen en la misma PC.
+
 ## Detección de pedidos en tandas
 
 Extensión 1.0.78 / backend 5.00.362 agrega una ruta de respaldo cuando Baileys no entrega mensajes de texto nuevos: al abrir un chat, la extensión envía por su sesión autenticada lotes de hasta 8 mensajes recientes del contenido visible, sólo con fecha/hora visible y de las últimas 48 horas. El backend valida el JID, ámbito de usuario y dominio, límite de texto y fecha; omite IDs ya recibidos en el JID original o sus alias, conserva exclusiones y encola los nuevos mediante el agrupador normal. Si Baileys entrega la misma copia con otro ID, antes o después del respaldo visible, se reconcilia por texto normalizado, dirección y hora dentro de 90 segundos para no duplicar evidencia. La interfaz marca el lote mientras se analiza, muestra error si el backend todavía no acepta la ruta y reintenta cada 30 segundos; no marca errores como sincronizados. No lee chats cerrados ni historial no visible. Los audios sin transcripción visible continúan dependiendo de Baileys. Los mensajes guardados o desestimados con el mismo contenido y hora no vuelven a crear evidencia. Las casillas muestran un estado ámbar de análisis mientras el mensaje está en cola y luego la tarea real asignada; no se marcan como seleccionados para una operación manual.

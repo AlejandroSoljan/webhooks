@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
 const BASE = 'https://asistobot.com.ar/api/support/extension';
 const LOCAL = 'http://127.0.0.1:17658/extension-session';
 async function request(path, token, body, grant) {
@@ -42,7 +42,17 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     }).then(result => reply({ ok: true, ...result }), () => reply({ error: 'context_failed' }));
     return true;
   }
-  if (fromWhatsApp && !['INDEX', 'CONTACT', 'CONTACTS', 'MESSAGES', 'ASSIGN_MESSAGES', 'CAPTURE_VISIBLE', 'ACTIVE_CONTEXT'].includes(message.action)) return false;
+  if (message.action === 'TASKS_UPDATED' && fromWhatsApp) {
+    const jid = String(message.jid || '');
+    if (!jid) return false;
+    // Keep task refreshes separate from selection so a delayed poll cannot
+    // override the current chat or the task explicitly opened by the user.
+    chrome.storage.session.set({ ['task-update-' + sender.tab.id]: { jid, at: Date.now() } })
+      .then(() => reply({ ok: true }), () => reply({ error: 'context_failed' }));
+    return true;
+  }
+  if (message.action === 'RECOVER_AUDIO' && !fromWhatsApp) return false;
+  if (fromWhatsApp && !['INDEX', 'CONTACT', 'CONTACTS', 'MESSAGES', 'ASSIGN_MESSAGES', 'CAPTURE_VISIBLE', 'RECOVER_AUDIO', 'ACTIVE_CONTEXT'].includes(message.action)) return false;
   (async () => {
     const { session, token } = await authenticatedSession();
     const api = (path, body, grant) => request(path, token, body, grant);
@@ -76,6 +86,29 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       case 'DRAFTS': return api('/drafts?jid=' + encodeURIComponent(String(message.jid || '')));
       case 'MESSAGES': return api('/messages?jid=' + encodeURIComponent(String(message.jid || '')));
       case 'CAPTURE_VISIBLE': return api('/messages/visible', { jid: String(message.jid || ''), name: String(message.name || ''), messages: Array.isArray(message.messages) ? message.messages : [] }, session.csrf);
+      case 'RECOVER_AUDIO': {
+        const messages = message.messages;
+        const direct = /^\d{1,20}@(lid|s\.whatsapp\.net)$/;
+        const group = /^\d{1,20}(?:-\d{1,20})?@g\.us$/;
+        const now = Date.now();
+        if (!Array.isArray(messages) || !messages.length || messages.length > 3 || !messages.every(row => {
+          if (typeof row?.id !== 'string' || !/^[A-Za-z0-9]{10,128}$/.test(row.id) || typeof row.jid !== 'string' || typeof row.fromMe !== 'boolean') return false;
+          if (typeof row.at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(row.at)) return false;
+          const at = Date.parse(row.at);
+          if (!Number.isFinite(at) || at < now - 48 * 60 * 60 * 1000 || at > now + 5 * 60 * 1000) return false;
+          if (direct.test(row.jid)) return row.participant === undefined;
+          return group.test(row.jid) && (row.participant === undefined ? row.fromMe : typeof row.participant === 'string' && direct.test(row.participant));
+        })) throw Error('invalid_audio_recovery');
+        const response = await fetch('http://127.0.0.1:17658/recover-audio', {
+          method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
+          headers: { 'Content-Type': 'application/json', 'X-Asisto-Local': '1', 'X-Asisto-Extension-Id': chrome.runtime.id },
+          body: JSON.stringify({ owner: session.tenantId + ':' + session.userId, messages: messages.map(({ id, jid, fromMe, participant, at }) => ({ id, jid, fromMe, participant, at })) })
+        });
+        if (response.status === 404 || !response.headers.get('content-type')?.includes('application/json')) throw Error('local_agent_update_required');
+        const result = await response.json();
+        if (!response.ok) throw Error(result.error || 'audio_recovery_failed');
+        return result;
+      }
       case 'ASSIGN_MESSAGES': return api('/messages/assign', { jid: String(message.jid || ''), messageIds: Array.isArray(message.messageIds) ? message.messageIds : [], selectedMessages: Array.isArray(message.selectedMessages) ? message.selectedMessages : [], destination: String(message.destination || ''), existingAction: String(message.existingAction || ''), reassign: message.reassign === true, duplicate: message.duplicate === true }, session.csrf);
       case 'DETAIL': return api('/drafts/' + id);
       case 'RESOLVE_FOLLOWUP': return api('/drafts/' + id + '/resolve-followup', { revision: message.revision, choice: message.choice, targetId: message.targetId }, session.csrf);

@@ -164,14 +164,19 @@ test('refreshing the same contact preserves unsaved ticket fields and the select
   const dom = new JSDOM(html, { url: 'chrome-extension://test/panel.html', runScripts: 'outside-only' });
   const w = dom.window;
   let listener, selected = { jid: '111@lid', name: 'Cliente', refreshAt: 1 };
-  let detailCalls = 0;
+  let detailCalls = 0, listCalls = 0, newTask = false;
   w.chrome = {
     tabs: { query: async () => [{ id: 7 }] },
     storage: { session: { get: async () => ({ 'selection-7': selected }) }, onChanged: { addListener: fn => { listener = fn; } } },
     runtime: { sendMessage: async message => {
       if (message.action === 'SESSION') return { data: { tenantId: 'ALSO', userId: 'also', username: 'Alejandro', choices: {} } };
       if (message.action === 'INDEX') return { data: { owner: 'ALSO:also', chats: [{ jid: '111@lid', name: 'Cliente', count: 2 }], knownChats: [] } };
-      if (message.action === 'DRAFTS') return { data: [{ id: 'first', subject: 'Primera', status: 'pending' }, { id: 'second', subject: 'Segunda', status: 'pending' }] };
+      if (message.action === 'DRAFTS') {
+        listCalls++;
+        const data = [{ id: 'first', subject: 'Primera', status: 'pending' }, { id: 'second', subject: 'Segunda', status: 'pending' }];
+        if (newTask) data.push({ id: 'third', subject: 'Nueva tarea automática', status: 'pending' });
+        return { data };
+      }
       if (message.action === 'DETAIL') { detailCalls += 1; return { data: { id: message.id, revision: detailCalls + 1, fields: { subject: message.id === 'first' ? 'Primera del servidor' : 'Segunda del servidor' }, source: {}, state: 'pending' } }; }
       throw Error(message.action);
     } },
@@ -192,6 +197,18 @@ test('refreshing the same contact preserves unsaved ticket fields and the select
     assert.equal(w.document.querySelector('#tasks button.selected').dataset.id, 'second');
     assert.equal(detailCalls, 2, 'a soft refresh does not reload the dirty editor from the server');
     assert.match(w.document.querySelector('#notice').textContent, /no reemplazó tu edición/);
+
+    const before = listCalls;
+    await listener({ 'task-update-7': { newValue: { jid: '222@lid' } }, 'task-update-8': { newValue: { jid: '111@lid' } } }, 'session');
+    assert.equal(listCalls, before, 'updates from an old chat or a background tab are ignored');
+    newTask = true;
+    await listener({ 'task-update-7': { newValue: { jid: '111@lid' } } }, 'session');
+    await pause();
+    assert.equal(listCalls, before + 1);
+    assert.equal(w.document.querySelector('#field-subject').value, 'Cambio todavía no guardado');
+    assert.equal(w.document.querySelector('#tasks button.selected').dataset.id, 'second');
+    assert.ok(w.document.querySelector('#tasks button[data-id="third"]'));
+    assert.equal(detailCalls, 2);
   } finally { dom.window.close(); }
 });
 test('a revision conflict reloads only the revision and retries the users fields', async () => {

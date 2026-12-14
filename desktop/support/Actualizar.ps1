@@ -1,8 +1,13 @@
-# Asisto | Version: 5.00.363 | Fecha: 2026-12-14
-# Update existing worker code only. Never run pairing, npm, logout or storage writes.
+# Asisto | Version: 5.00.365 | Fecha: 2026-12-14
+# Update the existing agent and extension together. Keep pairing, runtime and profile data.
 $ErrorActionPreference = 'Stop'
 $agentRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'AsistoSupport'))
 $profilesDirectory = Join-Path $agentRoot 'profiles'
+$extensionSource = Join-Path $PSScriptRoot 'Extension'
+$extensionManifest = Join-Path $extensionSource 'manifest.json'
+if (-not (Test-Path -LiteralPath $extensionManifest -PathType Leaf)) { throw 'Falta la extension. Extrae el ZIP completo antes de actualizar.' }
+$extensionVersion = (Get-Content -LiteralPath $extensionManifest -Raw | ConvertFrom-Json).version
+if ($extensionVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'El paquete tiene un manifiesto de extension invalido.' }
 $profiles = @(Get-ChildItem -LiteralPath $profilesDirectory -Directory -ErrorAction Stop | Where-Object { $_.Name -match '^[a-fA-F0-9-]{36}$' })
 if (-not $profiles.Count) { throw 'No hay un agente instalado para este usuario de Windows. No se creo ningun perfil.' }
 $files = @('agent.cjs','transcription.cjs','transcribe.py','transcription-assets.json','local.cjs','media-stream-patch.cjs','run.ps1')
@@ -52,3 +57,9 @@ foreach ($profile in $profiles) {
   if (-not $startedOK) { throw 'Los archivos se actualizaron, pero falta confirmar el latido del agente. No borres el perfil ni desvincules WhatsApp. Revisa logs en el perfil.' }
   Write-Host "Agente actualizado: $taskName. Perfil y cola conservados. Respaldo: $backup"
 }
+
+$extensionDestination = Join-Path $agentRoot 'Extension'
+New-Item -ItemType Directory -Path $extensionDestination -Force | Out-Null
+Copy-Item -Path (Join-Path $extensionSource '*') -Destination $extensionDestination -Recurse -Force
+Write-Host "Extension $extensionVersion copiada a $extensionDestination."
+Write-Host 'Pulsa Recargar en chrome://extensions para activar la version nueva y luego recarga WhatsApp Web.'

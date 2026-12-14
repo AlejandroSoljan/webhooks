@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
 const $ = id => document.getElementById(id);
 document.querySelector('.brand img').title = 'Asisto · Extensión ' + (chrome.runtime.getManifest?.().version || '1.0.65');
 let owner = '', session, current, metadata, connection, tabId, busy = false, selectionGeneration = 0, refreshGeneration = 0, companyTimer, companyGeneration = 0;
@@ -359,6 +359,17 @@ async function detail(id) {
   if (unsavedEdits.has(id)) notice('Conservamos los cambios que todavía no guardaste.');
   document.querySelectorAll('#tasks button').forEach(button => button.classList.toggle('selected', button.dataset.id === id));
 }
+function renderPendingTasks(pending) {
+  $('tasks').replaceChildren();
+  for (const task of pending) {
+    const button = document.createElement('button');
+    button.textContent = task.subject + (task.taskStatus ? ' · ' + task.taskStatus : '') + ' · Sin guardar en HubSpot';
+    button.dataset.id = task.id;
+    button.classList.toggle('selected', task.id === current?.id);
+    button.onclick = () => run(() => detail(task.id));
+    $('tasks').append(button);
+  }
+}
 async function selectContact(jid, draftId = '') {
   ++mailGeneration; $('mailComposer').hidden=true;
   clearCompanyProfile();
@@ -368,10 +379,7 @@ async function selectContact(jid, draftId = '') {
   const generation = selectionGeneration, tasks = await api('DRAFTS', { jid });
   if (generation !== selectionGeneration) return;
   const pending = tasks.filter(task => task.status === 'pending');
-  for (const task of pending) {
-    const button = document.createElement('button'); button.textContent = task.subject + (task.taskStatus ? ' · ' + task.taskStatus : '') + ' · ' + ({ pending: 'Sin guardar en HubSpot', saved: 'HubSpot', discarded: 'Desestimada' }[task.status] || task.status); button.dataset.id = task.id;
-    button.onclick = () => run(() => detail(task.id)); $('tasks').append(button);
-  }
+  renderPendingTasks(pending);
   if (draftId && pending.some(task => task.id === draftId)) await detail(draftId);
   else if (pending.length) await detail(pending[0].id);
   else { notice('Este contacto no tiene tareas pendientes.'); void loadCompanyProfile('', jid); }
@@ -447,7 +455,12 @@ async function refreshOnce() {
   const keepDirtyEditor = jid === previous && current?.id && unsavedEdits.has(current.id) && (!explicitlyRequestedDraft || explicitlyRequestedDraft === current.id);
   if (seen.has(jid)) {
     $('contacts').value = jid;
-    if (keepDirtyEditor) notice('Hay cambios sin guardar. La actualización no reemplazó tu edición.');
+    if (keepDirtyEditor) {
+      const tasks = await api('DRAFTS', { jid });
+      if (generation !== refreshGeneration || contextGeneration !== selectionGeneration) return;
+      renderPendingTasks(tasks.filter(task => task.status === 'pending'));
+      notice('Hay cambios sin guardar. La actualización no reemplazó tu edición.');
+    }
     else await selectContact(jid, requestedDraft);
   }
   else {
@@ -616,9 +629,15 @@ async function saveAndPublish() {
 }
 $('publish').onclick = () => run(() => publishCurrent());
 chrome.storage.onChanged.addListener(async (changes, area) => {
-  if (area !== 'session' || !Object.keys(changes).some(key => key.startsWith('selection-'))) return;
+  if (area !== 'session' || !Object.keys(changes).some(key => key.startsWith('selection-') || key.startsWith('task-update-'))) return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); tabId = tab?.id;
-  if (!changes['selection-' + tabId]) return;
+  if (!changes['selection-' + tabId]) {
+    const update = changes['task-update-' + tabId]?.newValue;
+    if (!update?.jid || update.jid !== $('contacts').value) return;
+    if (busy) pendingContextRefresh = true;
+    else run(refresh);
+    return;
+  }
   const selected = changes['selection-' + tabId].newValue;
   const changedChat = selected?.jid ? selected.jid !== $('contacts').value : selected?.name !== $('headerContact').textContent;
   $('headerContact').textContent = selected?.name || 'Abrí un chat';

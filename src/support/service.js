@@ -1,6 +1,8 @@
-// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
 const crypto = require('node:crypto');
 const taskGrouping = require('./task_grouping');
+const MAX_TASK_ATTEMPTS = 3;
+const AUDIO_WITHOUT_TEXT = new Set(['local_transcription_unavailable', 'audio_file_unavailable', 'audio_limit_exceeded', 'invalid_audio_path']);
 const { fail, scopedId, hash, settings, excluded, groupTasks, analyze, ANALYZER_VERSION, GROUPING_VERSION, text, range } = require('./core');
 
 class SupportService {
@@ -75,6 +77,7 @@ class SupportService {
       return payload;
     };
     if (cacheId) { const cached = await this.col('transcripts').findOne({ _id: cacheId, ...scope, state: 'done' }); if (cached) return applyCached(cached); }
+    if (!payload.raw) fail('audio_file_unavailable', 422);
     await require('./local_transcription').requireLocal(this, scope, row);
     if (!this.transcribe) fail('transcription_provider_required', 422);
     let claim = null;
@@ -406,7 +409,7 @@ class SupportService {
       else await finish('done', job.dueAt);
     } catch (error) {
       const code = error.code || 'processing_failed';
-      await finish(job.attempts >= 3 ? 'failed' : 'pending', new Date(+this.now() + 30000 * job.attempts), code);
+      await finish(job.attempts >= MAX_TASK_ATTEMPTS ? 'failed' : 'pending', new Date(+this.now() + 30000 * job.attempts), code);
       await this.audit(scope, 'processing_failed', job._id, code);
     }
     return true;
@@ -457,6 +460,9 @@ class SupportService {
         try {
           await this.transcribeMessage(scope, row, payload, { jid: job.jid, conversationId: job._id }, check);
         } catch (error) {
+          // Keep the failed recording available for retry, but analyze the readable messages.
+          const localWaitExpired = error.code === 'local_transcription_pending' && job.attempts >= MAX_TASK_ATTEMPTS;
+          if (AUDIO_WITHOUT_TEXT.has(error.code) || localWaitExpired) continue;
           if (!job.dates && !job.reviewMessageIds && !job.generatedRepairOnly) {
             await check();
             await this.recoverPastBlockedAudio(scope, job, eligible, row, check);

@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -7,6 +7,19 @@ const { storage } = require('./storage.cjs');
 const { startLocal } = require('./local.cjs');
 const BASE = 'https://asistobot.com.ar';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const MAX_UPLOAD_BYTES = 110000;
+const uploadBytes = messages => Buffer.byteLength(JSON.stringify({ messages }));
+
+function fitOutboxMessage(message) {
+  let fitted = message;
+  if (message.raw && (message.raw.length > 64000 || uploadBytes([message]) > MAX_UPLOAD_BYTES)) {
+    fitted = { ...message, raw: null };
+  }
+  if (fitted.text && (fitted.text.length > 20000 || uploadBytes([fitted]) > MAX_UPLOAD_BYTES)) {
+    fitted = { ...fitted, text: '', contentTooLarge: true };
+  }
+  return uploadBytes([fitted]) <= MAX_UPLOAD_BYTES ? fitted : null;
+}
 
 // Read a separate contact snapshot without rewinding Baileys' app-state versions,
 // replacing authentication, or applying settings/messages from the snapshot.
@@ -51,7 +64,7 @@ async function run(options = {}) {
   if (!profile || !path.isAbsolute(profile)) throw new Error('Profile required');
   const store = options.store || storage(profile), instance = crypto.randomUUID(), pause = options.sleep || sleep;
   const status = value => fs.writeFileSync(path.join(profile, 'status.json'), JSON.stringify({ ...value, updatedAt: new Date().toISOString() }));
-  let account = store.read('account'), socket, socketGeneration = 0, stopped = false, retryAt = 0, tail = Promise.resolve();
+  let account = store.read('account'), socket, readySocket, socketGeneration = 0, stopped = false, retryAt = 0, tail = Promise.resolve();
   if (!options.loadBaileys) require('./media-stream-patch.cjs').applyMediaStreamPatch();
   const b = await (options.loadBaileys || (() => import('@whiskeysockets/baileys')))();
   const request = async (route, body = {}) => {
@@ -60,7 +73,20 @@ async function run(options = {}) {
     return response.json();
   };
   options.transcription?.setRemote(request);
-  const stopSocket = () => { socketGeneration++; const current = socket; socket = undefined; current?.end(undefined); };
+  const stopSocket = () => { socketGeneration++; const current = socket; socket = undefined; readySocket = undefined; current?.end(undefined); };
+  if (options.audioRecovery) options.audioRecovery.request = messages => {
+    const active = socket;
+    if (!active || active !== readySocket || typeof active.requestPlaceholderResend !== 'function') throw new Error('whatsapp_not_connected');
+    for (const { jid, id, fromMe, at, participant } of messages) {
+      // Baileys requests the missing record from the linked account's phone.
+      // Its reply goes through messages.upsert, including normal queue dedup.
+      Promise.resolve().then(() => {
+        if (socket !== active || readySocket !== active) return;
+        const key = { remoteJid: jid, id, fromMe, ...(participant ? { participant } : {}) };
+        return active.requestPlaceholderResend(key, { key, messageTimestamp: Math.floor(Date.parse(at) / 1000) });
+      }).catch(() => {});
+    }
+  };
   const quit = () => { stopped = true; stopSocket(); };
   process.on('SIGINT', quit); process.on('SIGTERM', quit);
   if (!account?.approved) {
@@ -111,19 +137,22 @@ async function run(options = {}) {
   const rememberGroups = rows => { for (const row of rows || []) { const name = row.subject || row.name; if (row.id?.endsWith('@g.us') && name) groupNames.set(row.id, name); } };
   const queue = async (messages, historical = false) => {
     for (let offset = 0; offset < messages.length; offset += 50) {
-      rememberContacts(messages.slice(offset, offset + 50).filter(raw => !raw.key?.fromMe && raw.pushName).map(raw => ({ id: raw.key?.remoteJid, notify: raw.pushName })));
+      const batch = messages.slice(offset, offset + 50).filter(Boolean);
+      rememberContacts(batch.filter(raw => !raw.key?.fromMe && raw.pushName).map(raw => ({ id: raw.key?.remoteJid, notify: raw.pushName })));
       const index = new Set(store.read('outbox-index') || []);
       let changed = false;
-      for (const raw of messages.slice(offset, offset + 50)) {
-      const msg = b.normalizeMessageContent(raw.message), jid = raw.key?.remoteJid;
-      if (!msg || !raw.key?.id || !/^(?:[^@]+@(s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us)$/.test(jid || '')) continue;
-      const content = msg.conversation || msg.extendedTextMessage?.text || msg.imageMessage?.caption || msg.documentMessage?.caption || '';
-      if (!content && !msg.audioMessage) continue;
-      const audio = msg.audioMessage;
-      const message = { id: raw.key.id, jid, fromMe: !!raw.key.fromMe, name: jid.endsWith('@g.us') ? groupNames.get(jid) || '' : contactName(jid), at: new Date(Number(raw.messageTimestamp) * 1000).toISOString(), text: content.length > 20000 ? '' : content, contentTooLarge: content.length > 20000, audio: audio ? { seconds: Number(audio.seconds || 0), mimetype: audio.mimetype || 'audio/ogg', bytes: Number(audio.fileLength || 0) } : null, raw: audio ? JSON.stringify(raw, b.BufferJSON.replacer) : null };
-      const id = crypto.createHash('sha256').update(JSON.stringify([jid, raw.key.id, !!raw.key.fromMe])).digest('hex');
-      // An interrupted upload is replayed idempotently using the WhatsApp ID.
-      if (!seen.has(id)) { store.write('outbox:' + id, { ...message, historical }); index.add(id); seen.add(id); order.set(id, Date.parse(message.at)); changed = true; }
+      for (const raw of batch) {
+        const at = new Date(Number(raw.messageTimestamp) * 1000);
+        if (!Number.isFinite(+at) || +at <= 0) continue;
+        const msg = b.normalizeMessageContent(raw.message), jid = raw.key?.remoteJid;
+        if (!msg || !raw.key?.id || !/^(?:[^@]+@(s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us)$/.test(jid || '')) continue;
+        const content = msg.conversation || msg.extendedTextMessage?.text || msg.imageMessage?.caption || msg.documentMessage?.caption || '';
+        if (!content && !msg.audioMessage) continue;
+        const audio = msg.audioMessage;
+        const message = { id: raw.key.id, jid, fromMe: !!raw.key.fromMe, name: jid.endsWith('@g.us') ? groupNames.get(jid) || '' : contactName(jid), at: at.toISOString(), text: content.length > 20000 ? '' : content, contentTooLarge: content.length > 20000, audio: audio ? { seconds: Number(audio.seconds || 0), mimetype: audio.mimetype || 'audio/ogg', bytes: Number(audio.fileLength || 0) } : null, raw: audio ? JSON.stringify(raw, b.BufferJSON.replacer) : null };
+        const id = crypto.createHash('sha256').update(JSON.stringify([jid, raw.key.id, !!raw.key.fromMe])).digest('hex');
+        // An interrupted upload is replayed idempotently using the WhatsApp ID.
+        if (!seen.has(id)) { store.write('outbox:' + id, { ...message, historical }); index.add(id); seen.add(id); order.set(id, +at); changed = true; }
       }
       if (changed) { store.write('outbox-index', recentFirst([...index])); store.write('outbox-order', Object.fromEntries(order)); }
       // Large history events must yield so heartbeat and uploads keep running.
@@ -157,6 +186,7 @@ async function run(options = {}) {
           status({ state: 'number_mismatch', whatsapp: 'disconnected' });
           return;
         }
+        if (connected?.ok === true) readySocket = active;
         const snapshot = store.read('contact-snapshot') || {};
         if (active.query && b.extractSyncdPatches && !snapshot.completed && (!snapshot.retryAt || Date.now() >= snapshot.retryAt)) {
           try {
@@ -171,7 +201,7 @@ async function run(options = {}) {
         }
       }
       if (update.connection === 'close') {
-        socket = undefined; retryAt = Date.now() + 10000;
+        socket = undefined; readySocket = undefined; retryAt = Date.now() + 10000;
         const logout = update.lastDisconnect?.error?.output?.statusCode === b.DisconnectReason.loggedOut;
         if (logout) clearAuth();
         await request('session', { state: logout ? 'logged_out' : 'reconnecting' });
@@ -197,9 +227,14 @@ async function run(options = {}) {
       await request('heartbeat', { queuedMessages: (store.read('outbox-index') || []).length });
       // Bounded batches avoid one HTTP request and one full index rewrite per message.
       const messages = [], ids = [];
-      for (const id of (store.read('outbox-index') || []).slice(0, uploadLimit)) {
-        const message = store.read('outbox:' + id);
-        if (message && Buffer.byteLength(JSON.stringify({ messages: [...messages, message] })) > 110000) break;
+      for (const id of store.read('outbox-index') || []) {
+        if (ids.length >= uploadLimit) break;
+        const stored = store.read('outbox:' + id);
+        const message = stored && fitOutboxMessage(stored);
+        // Retain corrupt rows for recovery while allowing later valid rows
+        // to upload. A valid row that only exceeds the combined cap goes next.
+        if (stored && !message) continue;
+        if (message && uploadBytes([...messages, message]) > MAX_UPLOAD_BYTES) break;
         ids.push(id); if (message) messages.push(message);
       }
       if (messages.length && state.validated) {
@@ -225,8 +260,9 @@ async function run(options = {}) {
 async function main() {
   const profile = process.argv[2], store = storage(profile);
   const transcription = require('./transcription.cjs').createLocalTranscriber(profile);
-  const local = await startLocal({ readAccount: () => store.read('account'), transcription });
-  try { await run({ profile, store, transcription }); }
+  const audioRecovery = { request: () => { throw new Error('whatsapp_not_connected'); } };
+  const local = await startLocal({ readAccount: () => store.read('account'), transcription, recoverAudio: messages => audioRecovery.request(messages) });
+  try { await run({ profile, store, transcription, audioRecovery }); }
   finally { local.closeAllConnections(); await new Promise(resolve => local.close(resolve)); }
 }
 if (require.main === module) main().catch(() => { console.error('Asisto: no se pudo iniciar el agente. Se reintentará automáticamente.'); process.exitCode = 1; });
