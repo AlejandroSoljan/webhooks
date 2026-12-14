@@ -32,6 +32,12 @@ systemctl is-active asisto-production
 curl -fsS http://127.0.0.1:3000/healthz
 ```
 
+Desde PowerShell en esta estación se puede comprobar el acceso sin abrir una consola interactiva:
+
+```powershell
+ssh -o BatchMode=yes -o ConnectTimeout=8 -i C:\Users\Usuario\.ssh\nuvile-ssm\deploy-key ubuntu@100.76.215.98 "hostname; sudo -n -l; readlink -f /opt/asisto/current; systemctl is-active asisto-production; curl -fsS http://127.0.0.1:3000/healthz"
+```
+
 Para una publicación, integrar el cambio en `main`, verificar CI de Node 24 y ejecutar `sudo /usr/local/sbin/asisto-auto-deploy`. El publicador valida el release activo, ejecuta `npm ci` y la suite, cambia el enlace de release y comprueba `/healthz`; si falla la comprobación, vuelve al release anterior. Después comparar el release activo y `/var/lib/asisto-review/production.sha256`.
 
 Si aparece `Active release changed or has no verified baseline`, **no editar ni saltar el control**. Primero revisar en Git las diferencias locales del release y guardarlas en `main`. Luego, desde el release Git ya integrado, instalar el reconciliador y registrar el baseline revisado:
