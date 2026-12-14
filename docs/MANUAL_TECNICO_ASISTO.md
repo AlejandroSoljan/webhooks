@@ -1,5 +1,9 @@
 # Manual técnico de Asisto
 
+## Respaldo de mensajes visibles de WhatsApp (backend 5.00.362 / extensión 1.0.78)
+
+La extensión envía al endpoint de soporte, usando la sesión autenticada del agente local, lotes de hasta ocho mensajes de texto visibles del chat abierto, sólo si la fecha original se ve en WhatsApp y tiene menos de 48 horas. El backend restringe el JID al ámbito del usuario y dominio, limita cada texto a 3000 caracteres, conserva controles de exclusión e ignora IDs ya recibidos para el JID o un alias. También reconcilia ambas fuentes en cualquier orden por texto normalizado, dirección y hora dentro de 90 segundos, para no duplicar evidencia cuando Baileys y WhatsApp Web notifican a la vez. Los nuevos mensajes pasan al mismo trabajo de agrupación de tareas que usa Baileys. La respuesta de mensajes expone `queued` para informar que Asisto está analizando; al terminar, la asignación vuelve a la casilla habitual. Ante un servidor que todavía no acepte la ruta, la extensión muestra un aviso claro y reintenta con espera en vez de marcar el lote como enviado. No captura chats cerrados, historial que WhatsApp aún no haya cargado ni audio sin transcripción visible. No requiere migración.
+
 ## Instalación de Mecan desde el QR (5.00.313 / Android 1.0.1)
 
 Modal opcional después de guardar el turno, recuperación mediante Google Play Install Referrer y traslado autorizado del mismo documento/número. Invitación limitada a MCN Android web mediante `MECAN_INSTALL_PROMPT_ENABLED`, apagada hasta verificar la distribución compatible. Contrato, operación, asociación de firma Play, despliegue en ambos motores y pruebas en [Instalación Mecan y conservación del turno](MECAN_INSTALACION_TURNO.md).

@@ -203,6 +203,13 @@ function toggleSettings(open) {
 }
 function saveState(message = '', state = '') { $('saveState').textContent = message; $('saveState').className = 'save-state' + (state ? ' ' + state : ''); }
 async function api(action, values = {}) {
+  if (action === 'LOCAL_TRANSCRIPTION') {
+    // Talk to the installed agent directly: an older background worker must not
+    // reject new settings after a shared-folder update.
+    const result = await fetch('http://127.0.0.1:17658/transcription', { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(20000), headers: { 'Content-Type': 'application/json', 'X-Asisto-Local': '1', 'X-Asisto-Extension-Id': chrome.runtime.id }, body: JSON.stringify({ action: values.operation || 'status', mode: values.mode, owner }) });
+    if (!result.headers.get('content-type')?.includes('application/json') || [403,404].includes(result.status)) throw Error('local_agent_update_required');
+    const data = await result.json(); if (!result.ok) throw Error(data.error || 'local_agent_update_required'); return data;
+  }
   const response = await chrome.runtime.sendMessage({ action, owner, ...values });
   if (response?.error) throw new Error(response.error);
   return response.data;
@@ -236,7 +243,7 @@ function renderFields() {
   const displayedFields = staged?.fields || current.fields;
   for (const [key, title] of definitions) {
     const label = document.createElement('label'); label.textContent = title; label.dataset.field = key;
-    const values = session.choices?.[key];
+    const values = session?.choices?.[key];
     const input = document.createElement(values ? 'select' : key === 'description' ? 'textarea' : 'input'); input.id = 'field-' + key;
     if (values) { for (const value of values) option(input, value, value); }
     if (key === 'closedDate') {
@@ -370,12 +377,21 @@ async function selectContact(jid, draftId = '') {
   else { notice('Este contacto no tiene tareas pendientes.'); void loadCompanyProfile('', jid); }
 }
 const transientConnection = error => ['connection_timeout', 'connection_failed'].includes(error.message);
+const needsPcApproval = error => ['pc_approval_required', 'agent_not_authorized', 'device_unauthorized', 'authentication_required'].includes(error.message);
+Object.assign(errors, {
+  pc_approval_required: 'El agente respondió. Abrí Configuración → Vincular WhatsApp y autorizá esta PC con tu usuario de Asisto.',
+  agent_profile_unavailable: 'El agente respondió, pero no pudo leer el perfil de Windows.',
+  agent_response_invalid: 'El servicio local respondió con datos que la extensión no reconoce.'
+});
 async function refresh() {
+  const context = selectionGeneration;
   try { await refreshOnce(); }
   catch (error) {
+    if (pendingContextRefresh && context !== selectionGeneration) return;
     if (!transientConnection(error)) throw error;
     $('connectionState').textContent = 'Conexión lenta. Reintentando…';
     await new Promise(resolve => setTimeout(resolve, 1200));
+    if (pendingContextRefresh) return;
     try { await refreshOnce(); }
     catch (retryError) {
       if (transientConnection(retryError)) {
@@ -392,14 +408,23 @@ async function refreshOnce() {
   const previous = $('contacts').value;
   const previousDraft = current?.id || '';
   $('connectionState').textContent = 'Comprobando conexión…';
-  let nextSession;
-  try { nextSession = await api('SESSION'); }
+  let nextSession, index;
+  try {
+    try { ({ session: nextSession, index } = await api('PANEL_INDEX')); }
+    catch (error) {
+      // Keep compatibility with older service workers that predate the
+      // combined panel bootstrap action. The current worker serves PANEL_INDEX
+      // in one authenticated round trip; this fallback is only for upgrades.
+      if (error.message !== 'PANEL_INDEX') throw error;
+      nextSession = await api('SESSION');
+      index = await api('INDEX');
+    }
+  }
   catch (error) { if (transientConnection(error)) throw error; stopWhatsappStatus(); $('connectionState').textContent = 'Sin conexión con Asisto'; $('account').textContent = 'Sesión no disponible'; throw error; }
   if (generation !== refreshGeneration || contextGeneration !== selectionGeneration) return;
   const nextOwner = nextSession.tenantId + ':' + nextSession.userId;
   if (owner && nextOwner !== owner) { stopWhatsappStatus(); $('whatsappSettings').open=false; clearCompanyProfile(); profileCache.clear(); }
   if (owner && nextOwner !== owner) { ++mailGeneration;mailDraftId='';smtpOwner='';$('mailComposer').hidden=true;$('smtpForm').reset();$('smtpPassword').value='';$('mailSettings').open=false; }
-  const index = await api('INDEX');
   if (generation !== refreshGeneration || contextGeneration !== selectionGeneration) return;
   if (index.owner !== nextOwner) throw new Error('account_changed');
   const selected = tabId ? (await chrome.storage.session.get('selection-' + tabId))['selection-' + tabId] : null;
@@ -551,7 +576,18 @@ $('discardChanges').onclick = () => run(async () => {
   setTimeout(() => run(refresh), 800);
 });
 function mappingReady() { return ['hubspot-owner','pipeline','stage','property-category','value-category','property-errorType','value-errorType','property-channel','value-channel'].every(id => $(id)?.value); }
+function requireCompanyBeforePublish() {
+  if ($('field-companyId')?.value.trim()) return true;
+  const message = 'Falta asignar la empresa. Elegí una empresa de las sugerencias antes de guardar el ticket en HubSpot. Tus cambios se conservan.';
+  notice(message, true);
+  window.alert(message);
+  const field = $('field-company');
+  field?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  field?.focus();
+  return false;
+}
 async function publishCurrent(alreadySaved = false) {
+  if (!requireCompanyBeforePublish()) return;
   const mapping = { ownerId: $('hubspot-owner').value, pipelineId: $('pipeline').value, stageId: $('stage').value, fields: {} };
   for (const field of ['category','errorType','channel']) { const property = $('property-' + field).value, value = $('value-' + field)?.value; if (!property || !value) throw new Error('hubspot_mapping_required'); mapping.fields[field] = { property, value }; }
   if (!mapping.ownerId) throw new Error('invalid_hubspot_owner');
@@ -567,6 +603,7 @@ async function publishCurrent(alreadySaved = false) {
   setTimeout(() => run(refresh), 800);
 }
 async function saveAndPublish() {
+  if (!requireCompanyBeforePublish()) return;
   if (!await resolveFollowupChoice()) return;
   if (!await save({ hubSpotPending: true })) return;
   try {
@@ -582,7 +619,18 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'session' || !Object.keys(changes).some(key => key.startsWith('selection-'))) return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); tabId = tab?.id;
   if (!changes['selection-' + tabId]) return;
-  if (changes['selection-' + tabId].newValue?.jid !== $('contacts').value) clearCompanyProfile();
+  const selected = changes['selection-' + tabId].newValue;
+  const changedChat = selected?.jid ? selected.jid !== $('contacts').value : selected?.name !== $('headerContact').textContent;
+  $('headerContact').textContent = selected?.name || 'Abrí un chat';
+  if (changedChat) {
+    clearCompanyProfile();
+    ++mailGeneration;
+    $('mailComposer').hidden = true;
+    $('editor').hidden = true;
+    $('tasks').replaceChildren();
+    $('contacts').value = '';
+    if (!busy) current = null;
+  }
   ++selectionGeneration;
   $('hubspot').hidden = true;
   notice(changes['selection-' + tabId].newValue?.name ? 'Cargando ' + changes['selection-' + tabId].newValue.name + '…' : 'Identificando conversación…');
@@ -650,6 +698,9 @@ async function loadWhatsappStatus(connect = false) {
   try {
     const result = await api(connect ? 'WHATSAPP_CONNECT' : 'WHATSAPP_STATUS');
     if (generation !== whatsappGeneration || account !== owner) return;
+    delete $('whatsappConnect').dataset.approval;
+    $('whatsappConnect').textContent = 'Vincular / consultar QR';
+    if (!session) await refresh();
     clearTimeout(whatsappExpiry); $('whatsappQr').hidden = true; $('whatsappQr').removeAttribute('src');
     const labels = { connected: 'WhatsApp conectado.', queued: 'Esperando al agente de esta PC…', reconnecting: 'Reconectando…', qr: 'Escaneá el QR desde el celular.', disconnected: 'WhatsApp desconectado.', logged_out: 'Sesión cerrada. Pulsá Vincular para obtener el QR.' };
     $('whatsappState').textContent = labels[result.state] || 'Revisá el estado del agente en Asisto.';
@@ -659,13 +710,62 @@ async function loadWhatsappStatus(connect = false) {
       whatsappExpiry = setTimeout(() => { $('whatsappQr').hidden = true; $('whatsappQr').removeAttribute('src'); $('whatsappState').textContent = 'QR vencido. Esperando uno nuevo…'; }, remaining);
     }
   } catch (error) {
-    if (generation === whatsappGeneration) { $('whatsappQr').hidden = true; $('whatsappQr').removeAttribute('src'); $('whatsappState').textContent = errors[error.message] || 'No se pudo consultar el QR. Comprobá el agente de esta PC.'; }
+    if (generation === whatsappGeneration) {
+      $('whatsappQr').hidden = true;
+      $('whatsappQr').removeAttribute('src');
+      $('whatsappState').textContent = errors[error.message] || 'No se pudo consultar el QR. Comprobá el agente de esta PC.';
+      if (needsPcApproval(error)) {
+        $('whatsappConnect').textContent = 'Autorizar esta PC en Asisto';
+        $('whatsappConnect').dataset.approval = 'required';
+        if (connect) await chrome.tabs.create({url: 'https://asistobot.com.ar/admin/support?view=connection'});
+      } else {
+        delete $('whatsappConnect').dataset.approval;
+        $('whatsappConnect').textContent = 'Vincular / consultar QR';
+      }
+    }
   } finally {
     whatsappBusy = false; $('whatsappConnect').disabled = false; clearTimeout(whatsappTimer);
     if (!document.hidden && !$('settingsPanel').hidden && $('whatsappSettings').open) whatsappTimer = setTimeout(() => loadWhatsappStatus(), 5000);
   }
 }
-$('whatsappConnect').onclick = () => loadWhatsappStatus(true);
+$('whatsappConnect').onclick = () => {
+  if ($('whatsappConnect').dataset.approval === 'required') {
+    return chrome.tabs.create({url: 'https://asistobot.com.ar/admin/support?view=connection'});
+  }
+  return loadWhatsappStatus(true);
+};
 $('whatsappSettings').addEventListener('toggle', () => { stopWhatsappStatus(); if ($('whatsappSettings').open) loadWhatsappStatus(); });
 document.addEventListener('visibilitychange', () => { stopWhatsappStatus(); if (!document.hidden) loadWhatsappStatus(); });
 window.addEventListener('pagehide', stopWhatsappStatus);
+
+// Local-only transcription settings. Poll only while this section is visible.
+let transcriptionTimer, transcriptionRequest = false;
+const transcriptionErrors = {
+ local_agent_update_required: 'Actualizá el agente de esta PC con el enlace de abajo y ejecutá Actualizar.cmd. No hace falta volver a vincular WhatsApp.',
+ local_model_not_ready: 'Primero descargá el modelo y esperá que termine la instalación.',
+ local_transcription_pending: 'Audio pendiente de transcripción local. Revisá el modelo en Configuración.',
+ local_transcription_empty: 'No se reconoció voz. El audio quedó pendiente; no se envió a la API.',
+ local_transcription_failed: 'Falló la transcripción local. Podés reintentar; no se usó la API.',
+ model_download_failed: 'No se pudo descargar. Revisá la conexión y volvé a intentar.',
+ model_checksum_failed: 'La descarga no pasó la verificación. Volvé a descargarla.',
+ local_runtime_unavailable: 'No pudo iniciarse el motor local. Volvé a descargarlo.',
+};
+Object.assign(errors, transcriptionErrors);
+async function loadTranscription(operation = 'status') {
+  if (transcriptionRequest) return;
+  clearTimeout(transcriptionTimer); transcriptionRequest = true;
+  const out = $('transcriptionStatus');
+  try {
+    const result = await api('LOCAL_TRANSCRIPTION', { operation, mode: $('transcriptionMode').value });
+    const phases = { not_installed: 'Modelo no instalado.', downloading: 'Descargando ' + (result.item || '') + ': ' + result.progress + '%', ready: 'Modelo instalado y disponible.', error: 'No se pudo completar la instalación.' };
+    out.textContent = (result.mode === 'local' ? 'Modo local activo. ' : 'Modo OpenAI activo. ') + (phases[result.phase] || '') + (result.busy ? ' Transcribiendo audio…' : '') + (result.error || result.lastError ? ' ' + (transcriptionErrors[result.error || result.lastError] || 'Error local: ' + (result.error || result.lastError)) : '') + ' ' + (result.counts || []).filter(r => ['pending','processing','failed'].includes(r._id)).map(r => ({ pending: 'Pendientes', processing: 'Procesando', failed: 'Con error' }[r._id] + ': ' + r.count)).join(' · ');
+    if (document.activeElement !== $('transcriptionMode') || operation === 'mode') $('transcriptionMode').value = result.mode;
+    $('downloadTranscription').disabled = result.downloading || result.installed;
+    $('transcriptionMode').querySelector('option[value="local"]').disabled = false;
+  } catch (error) { out.textContent = transcriptionErrors[error.message] || 'No se pudo consultar el agente local: ' + error.message; }
+  finally { transcriptionRequest = false; if (!document.hidden && !$('settingsPanel').hidden && $('transcriptionSettings').open) transcriptionTimer = setTimeout(() => loadTranscription(), 3000); }
+}
+$('transcriptionSettings').ontoggle = () => { clearTimeout(transcriptionTimer); if ($('transcriptionSettings').open) void loadTranscription(); };
+$('downloadTranscription').onclick = () => loadTranscription('download');
+$('saveTranscriptionMode').onclick = () => loadTranscription('mode');
+$('retryTranscription').onclick = () => loadTranscription('retry');
