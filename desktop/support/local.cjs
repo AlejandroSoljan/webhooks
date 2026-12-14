@@ -1,13 +1,34 @@
-// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
 const http = require('node:http');
 const ORIGIN = 'https://asistobot.com.ar';
 const EXTENSION_ORIGIN = 'chrome-extension://mhdkipfdcoobcghfoklghmpfgkcbbaop';
-async function startLocal({ readAccount, transcription, port = 17658 }) {
+const RECOVERY_COOLDOWN_MS = 10 * 60 * 1000;
+const RECOVERY_LIMIT = 24;
+const RECOVERY_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+const RECOVERY_CLOCK_TOLERANCE_MS = 5 * 60 * 1000;
+const recoveryContact = /^\d{1,20}@(lid|s\.whatsapp\.net)$/;
+const recoveryGroup = /^\d{1,20}(?:-\d{1,20})?@g\.us$/;
+function validRecoveryMessage(row, now) {
+  if (typeof row?.jid !== 'string' || typeof row.id !== 'string' ||
+      !/^[a-zA-Z0-9]{10,128}$/.test(row.id) || typeof row.fromMe !== 'boolean' ||
+      typeof row.at !== 'string' || row.at.length !== 24) return false;
+  const at = Date.parse(row.at);
+  if (!Number.isFinite(at) || new Date(at).toISOString() !== row.at ||
+      at < now - RECOVERY_MAX_AGE_MS || at > now + RECOVERY_CLOCK_TOLERANCE_MS) return false;
+  const group = recoveryGroup.test(row.jid);
+  if (!group && !recoveryContact.test(row.jid)) return false;
+  if (row.participant !== undefined && (typeof row.participant !== 'string' || !recoveryContact.test(row.participant))) return false;
+  return !group || row.fromMe || !!row.participant;
+}
+
+async function startLocal({ readAccount, transcription, recoverAudio, port = 17658 }) {
+  const requestedAudio = new Map();
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const deny = status => { res.writeHead(status); res.end(); };
     const origin = req.headers.origin;
-    const extensionRequest = (req.url === '/extension-session' || req.url === '/transcription') && (origin === EXTENSION_ORIGIN || (!origin && req.headers['x-asisto-extension-id'] === EXTENSION_ORIGIN.slice('chrome-extension://'.length)));
+    const recoveryRequest = req.url === '/recover-audio';
+    const extensionRequest = (req.url === '/extension-session' || req.url === '/transcription' || recoveryRequest) && (origin === EXTENSION_ORIGIN || (!origin && req.headers['x-asisto-extension-id'] === EXTENSION_ORIGIN.slice('chrome-extension://'.length)));
     const pairingRequest = req.url === '/pairing' && origin === ORIGIN;
     if ((!extensionRequest && !pairingRequest) || req.headers.host !== `127.0.0.1:${server.address().port}`) return deny(403);
     res.setHeader('Access-Control-Allow-Origin', origin || EXTENSION_ORIGIN);
@@ -19,12 +40,49 @@ async function startLocal({ readAccount, transcription, port = 17658 }) {
       res.setHeader('Access-Control-Allow-Private-Network', 'true');
       return deny(204);
     }
-    if ((req.method !== 'GET' && !(req.url === '/transcription' && req.method === 'POST')) || req.headers['x-asisto-local'] !== '1') return deny(403);
+    if ((req.method !== 'GET' && !((req.url === '/transcription' || recoveryRequest) && req.method === 'POST')) || req.headers['x-asisto-local'] !== '1') return deny(403);
     try {
       const account = readAccount();
       if (extensionRequest) {
         if (!account?.approved || !/^[A-Za-z0-9_-]{43}$/.test(account.token || '')) return deny(401);
         res.setHeader('Content-Type', 'application/json');
+        if (recoveryRequest) {
+          if (!recoverAudio || req.method !== 'POST') return deny(404);
+          if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return deny(415);
+          if (Number(req.headers['content-length']) > 2048) return deny(413);
+          const chunks = [];
+          let bytes = 0;
+          for await (const chunk of req) {
+            bytes += chunk.length;
+            if (bytes > 2048) return deny(413);
+            chunks.push(chunk);
+          }
+          let input;
+          try { input = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return deny(400); }
+          if (!account.tenantId || !account.userId || input?.owner !== account.tenantId + ':' + account.userId) return deny(403);
+          const messages = input.messages, now = Date.now();
+          if (!Array.isArray(messages) || messages.length < 1 || messages.length > 3 || !messages.every(row => validRecoveryMessage(row, now))) return deny(400);
+          const batch = [], keys = [];
+          for (const [key, time] of requestedAudio) {
+            if (now - time >= RECOVERY_COOLDOWN_MS) requestedAudio.delete(key);
+          }
+          for (const { jid, id, fromMe, at, participant } of messages) {
+            if (requestedAudio.size >= RECOVERY_LIMIT) break;
+            const key = input.owner + ':' + jid + ':' + id + ':' + fromMe;
+            if (requestedAudio.has(key)) continue;
+            requestedAudio.set(key, now);
+            batch.push({ jid, id, fromMe, at, ...(participant ? { participant } : {}) });
+            keys.push(key);
+          }
+          try {
+            if (batch.length) await recoverAudio(batch);
+            return res.end(JSON.stringify({ requested: batch.length }));
+          } catch {
+            for (const key of keys) requestedAudio.delete(key);
+            res.statusCode = 409;
+            return res.end(JSON.stringify({ error: 'whatsapp_not_connected' }));
+          }
+        }
         if (req.url === '/transcription') {
           if (!transcription || req.method !== 'POST') return deny(404);
           let body = ''; for await (const chunk of req) { body += chunk; if (body.length > 2048) return deny(413); }

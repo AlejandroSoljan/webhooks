@@ -90,7 +90,9 @@ test('a previously approved desktop automatically starts Baileys, sends QR/messa
             ev.emit('connection.update', { qr: 'fixture-qr' });
             ev.emit('contacts.upsert', [{ id: '123@s.whatsapp.net', lid: '123@lid', name: 'Nombre de agenda' }]);
             ev.emit('contacts.update', [{ id: '123@s.whatsapp.net', notify: 'Nombre del perfil' }]);
-            ev.emit('messages.upsert', { messages: Array.from({ length: 60 }, (_, i) => ({ key: { id: 'fixture-message-' + i, remoteJid: '123@s.whatsapp.net', fromMe: i === 0 }, pushName: i === 0 ? 'Nombre propio' : 'Nombre del perfil', messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: 'Manager no imprime' } })) });
+            const messages = Array.from({ length: 60 }, (_, i) => ({ key: { id: 'fixture-message-' + i, remoteJid: '123@s.whatsapp.net', fromMe: i === 0 }, pushName: i === 0 ? 'Nombre propio' : 'Nombre del perfil', messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: 'Manager no imprime' } }));
+            messages.splice(25, 0, { ...messages[25], key: { ...messages[25].key, id: 'invalid-date' }, messageTimestamp: undefined });
+            ev.emit('messages.upsert', { messages });
           });
           return { ev, end() { ends++; } };
         },
@@ -109,10 +111,127 @@ test('a previously approved desktop automatically starts Baileys, sends QR/messa
     const uploads = calls.filter(call => call.route === 'messages');
     assert.ok(uploads.every(call => call.body.messages.every(message => message.name === 'Nombre de agenda')));
     assert.equal(uploads.slice(1).reduce((n, call) => n + call.body.messages.length, 0), 60);
+    assert.ok(uploads.every(call => call.body.messages.every(message => message.id !== 'invalid-date')));
     assert.ok(uploads.some(call => call.body.messages.length === 25));
     assert.ok(uploads.every(call => call.body.messages.length <= 25 && Buffer.byteLength(JSON.stringify(call.body)) <= 110000));
     assert.deepEqual(data.get('outbox-index'), []);
     assert.equal(JSON.parse(fs.readFileSync(path.join(profile, 'status.json'))).state, 'access_revoked');
+  } finally {
+    process.exitCode = previousExitCode;
+    for (const [signal, old] of listeners) for (const listener of process.listeners(signal)) if (!old.has(listener)) process.removeListener(signal, listener);
+    assert.equal(path.dirname(path.resolve(profile)), path.resolve(os.tmpdir()));
+    assert.ok(path.basename(profile).startsWith('asisto-agent-test-'));
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('an oversized legacy outbox record does not block later messages', async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'asisto-agent-test-'));
+  const stored = { jid: '123@s.whatsapp.net', fromMe: false, name: 'Agenda', at: new Date().toISOString(), historical: false };
+  const audio = { seconds: 1, mimetype: 'audio/ogg', bytes: 400 };
+  const records = [
+    { id: 'over-raw-limit', text: '', audio, raw: 'A'.repeat(64001) },
+    { id: 'over-frame-limit', text: '', audio, raw: '\\'.repeat(60000) },
+    { id: 'oversize-text', text: '\0'.repeat(20000) },
+    { id: 'preserve-raw-one', text: '', audio, raw: 'A'.repeat(63000) },
+    { id: 'preserve-raw-two', text: '', audio, raw: 'B'.repeat(63000) },
+    { id: 'later-message', text: 'Manager no imprime' },
+  ];
+  const data = new Map([['account', { approved: true, token: 'fixture-device-token' }], ['outbox-index', records.map(row => row.id)]]);
+  records.forEach(row => data.set('outbox:' + row.id, { ...stored, ...row }));
+  const uploads = [];
+  let heartbeats = 0;
+  const previousExitCode = process.exitCode;
+  const listeners = new Map(['SIGINT', 'SIGTERM'].map(signal => [signal, new Set(process.listeners(signal))]));
+  try {
+    await run({
+      profile,
+      store: { read: key => data.get(key), write: (key, value) => data.set(key, value) },
+      sleep: async () => {},
+      loadBaileys: async () => ({ initAuthCreds: () => ({}), BufferJSON: {}, default: () => ({ ev: new EventEmitter(), end() {} }) }),
+      fetchImpl: async (url, options) => {
+        const route = url.split('/').at(-1);
+        if (route === 'messages') uploads.push(JSON.parse(options.body));
+        const revoked = route === 'heartbeat' && (++heartbeats >= 12 || !data.get('outbox-index').length);
+        return { ok: !revoked, status: revoked ? 401 : 200, json: async () => ({ desired: 'connected', validated: true }) };
+      },
+    });
+    const sent = uploads.flatMap(upload => upload.messages);
+    assert.deepEqual(sent.map(row => row.id), records.map(row => row.id));
+    for (const row of sent.slice(0, 2)) {
+      assert.deepEqual(row.audio, audio);
+      assert.equal(row.raw, null);
+    }
+    assert.equal(sent[2].text, '');
+    assert.equal(sent[2].contentTooLarge, true);
+    assert.equal(sent[3].raw, records[3].raw);
+    assert.equal(sent[4].raw, records[4].raw);
+    assert.equal(sent[5].text, records[5].text);
+    assert.ok(uploads.every(body => Buffer.byteLength(JSON.stringify(body)) <= 110000));
+    assert.deepEqual(data.get('outbox-index'), []);
+  } finally {
+    process.exitCode = previousExitCode;
+    for (const [signal, old] of listeners) for (const listener of process.listeners(signal)) if (!old.has(listener)) process.removeListener(signal, listener);
+    assert.equal(path.dirname(path.resolve(profile)), path.resolve(os.tmpdir()));
+    assert.ok(path.basename(profile).startsWith('asisto-agent-test-'));
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('the connected agent requests the exact group audio and uploads the ordinary replay', async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'asisto-agent-test-'));
+  const data = new Map([['account', { approved: true, token: 'fixture-device-token' }]]);
+  const audioRecovery = {}, requests = [], uploads = [];
+  const at = new Date().toISOString();
+  const message = { jid: '120000000000@g.us', id: 'ABCD0123456789', fromMe: false, participant: '123@lid', at };
+  const key = { remoteJid: message.jid, id: message.id, fromMe: false, participant: message.participant };
+  const timestamp = Math.floor(Date.parse(at) / 1000);
+  let heartbeats = 0, approvedConnection = false, requested = false;
+  const previousExitCode = process.exitCode;
+  const listeners = new Map(['SIGINT', 'SIGTERM'].map(signal => [signal, new Set(process.listeners(signal))]));
+  try {
+    await run({
+      profile, audioRecovery,
+      store: { read: name => data.get(name), write: (name, value) => data.set(name, value) },
+      sleep: async () => {
+        await new Promise(resolve => setImmediate(resolve));
+        if (approvedConnection && !requested) {
+          requested = true;
+          audioRecovery.request([message]);
+        }
+      },
+      loadBaileys: async () => ({
+        initAuthCreds: () => ({}), BufferJSON: {}, normalizeMessageContent: value => value,
+        default() {
+          const ev = new EventEmitter();
+          setImmediate(() => ev.emit('connection.update', { connection: 'open' }));
+          return {
+            ev, user: { id: '5491000000000@s.whatsapp.net' }, end() {},
+            async requestPlaceholderResend(requestKey, fallback) {
+              requests.push({ requestKey, fallback });
+              ev.emit('messages.upsert', { type: 'notify', messages: [{
+                key, messageTimestamp: timestamp + 1, message: { audioMessage: { seconds: 5, fileLength: 400 } },
+              }] });
+            },
+          };
+        },
+      }),
+      fetchImpl: async (url, options) => {
+        const route = url.split('/').at(-1);
+        if (route === 'session') approvedConnection = JSON.parse(options.body).state === 'connected';
+        if (route === 'messages') uploads.push(...JSON.parse(options.body).messages);
+        const heartbeat = route === 'heartbeat';
+        if (heartbeat && ++heartbeats === 1) assert.throws(() => audioRecovery.request([message]), /whatsapp_not_connected/);
+        const revoked = heartbeat && (uploads.length > 0 || heartbeats > 30);
+        return { ok: !revoked, status: revoked ? 401 : 200, json: async () => ({ ok: true, desired: 'connected', validated: approvedConnection }) };
+      },
+    });
+    assert.deepEqual(requests, [{ requestKey: key, fallback: { key, messageTimestamp: timestamp } }]);
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].id, message.id);
+    assert.equal(uploads[0].jid, message.jid);
+    assert.equal(uploads[0].audio.seconds, 5);
+    assert.equal(uploads[0].at, new Date((timestamp + 1) * 1000).toISOString());
   } finally {
     process.exitCode = previousExitCode;
     for (const [signal, old] of listeners) for (const listener of process.listeners(signal)) if (!old.has(listener)) process.removeListener(signal, listener);

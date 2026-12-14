@@ -73,7 +73,7 @@ Con `ssh asisto-staging` conectado, el panel de staging está en `http://127.0.0
 
 ## GitHub y credenciales cloud
 
-El repositorio es `AlejandroSoljan/webhooks`. En esta estación GitHub utiliza Windows Credential Manager; los comandos `git`/`gh` recuperan el acceso sin mostrar el token. No solicitar ni pegar tokens en chats, scripts o archivos del proyecto.
+El repositorio es `AlejandroSoljan/webhooks`. En esta estación GitHub utiliza Windows Credential Manager; los comandos `git`/`gh` recuperan el acceso sin mostrar el token. No solicitar ni pegar tokens en chats, scripts o archivos del proyecto. Si Git no elige la credencial guardada del titular en Windows, fijar el usuario para este repositorio con `git config --local credential.https://github.com.username AlejandroSoljan`.
 
 El helper local `C:\Users\Usuario\.ssh\nuvile-ssm\Read-EasvAws.ps1` pertenece a un usuario IAM de otra cuenta y no controla este Lightsail. No usarlo para publicar Asisto ni imprimir su salida. Para este servidor se utiliza SSH por Tailscale con la clave registrada indicada arriba. Si una PC distinta necesita acceso, se autoriza su propia clave pública y su propio acceso Tailscale; no se le transfiere la clave privada existente.
 

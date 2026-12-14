@@ -37,6 +37,55 @@ test('local discovery is loopback-only and exposes device authorization only to 
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
 
+test('audio recovery is limited to the approved extension, owner and exact message IDs', async () => {
+  const account = { approved: true, token: 'A'.repeat(43), tenantId: 't1', userId: 'u1' };
+  const accepted = [];
+  let connected = false;
+  const server = await startLocal({
+    port: 0,
+    readAccount: () => account,
+    recoverAudio(messages) {
+      if (!connected) throw new Error('not_connected');
+      accepted.push(...messages);
+    },
+  });
+  const url = 'http://127.0.0.1:' + server.address().port + '/recover-audio';
+  const headers = { 'Content-Type': 'application/json', 'X-Asisto-Local': '1', Origin: 'chrome-extension://mhdkipfdcoobcghfoklghmpfgkcbbaop' };
+  const row = { id: 'ABCDEF0123456789', jid: '123@lid', fromMe: false, at: new Date().toISOString() };
+  const body = { owner: 't1:u1', messages: [row] };
+  const post = (payload = body, headerChanges = {}) => fetch(url, { method: 'POST', headers: { ...headers, ...headerChanges }, body: JSON.stringify(payload) });
+  try {
+    assert.equal((await post(body, { Origin: 'https://asistobot.com.ar' })).status, 403);
+    assert.equal((await post({ ...body, owner: 't1:u2' })).status, 403);
+    account.approved = false;
+    assert.equal((await post()).status, 401);
+    account.approved = true;
+    assert.equal((await post({ ...body, padding: 'X'.repeat(2048) })).status, 413);
+    assert.equal((await post({ ...body, messages: [row, row, row, row] })).status, 400);
+    assert.equal((await post({ ...body, messages: [{ ...row, id: 'bad_id' }] })).status, 400);
+    assert.equal((await post({ ...body, messages: [{ ...row, jid: '123@g.us' }] })).status, 400);
+    assert.equal((await post({ ...body, messages: [{ ...row, jid: '123@g.us', participant: 'clara' }] })).status, 400);
+    assert.equal((await post({ ...body, messages: [{ ...row, fromMe: 'false' }] })).status, 400);
+    assert.equal((await post({ ...body, messages: [{ ...row, at: undefined }] })).status, 400);
+    assert.equal((await post({ ...body, messages: [{ ...row, at: new Date(Date.now() - 49 * 3600000).toISOString() }] })).status, 400);
+    assert.equal((await post({ ...body, messages: [{ ...row, at: new Date(Date.now() + 6 * 60000).toISOString() }] })).status, 400);
+    const disconnected = await post();
+    assert.equal(disconnected.status, 409);
+    assert.deepEqual(await disconnected.json(), { error: 'whatsapp_not_connected' });
+    connected = true;
+    assert.deepEqual(await (await post()).json(), { requested: 1 });
+    assert.deepEqual(await (await post()).json(), { requested: 0 });
+    const incomingGroup = { ...row, jid: '123-456@g.us', participant: '222@s.whatsapp.net' };
+    const outgoingGroup = { ...row, jid: '123-456@g.us', fromMe: true };
+    assert.deepEqual(await (await post({ ...body, messages: [incomingGroup, outgoingGroup] })).json(), { requested: 2 });
+    assert.deepEqual(accepted, [row, incomingGroup, outgoingGroup]);
+    for (let i = 0; i < 24; i++) {
+      await post({ ...body, messages: [{ ...row, id: String(i).padStart(12, '0') }] });
+    }
+    assert.equal(accepted.length, 24);
+  } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+});
+
 test('web connect detects this PC, approves under the logged-in account and blocks another account', async () => {
   const source = fs.readFileSync(require.resolve('../static/support.js'), 'utf8');
   for (const state of ['pending', 'scoped', 'wrongDomain', 'wrongOwner', 'accountChanged', 'approved', 'qr', 'other', 'denied']) {

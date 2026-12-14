@@ -1,9 +1,12 @@
-// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
 (() => {
   let chats = [], knownChats = [], owner = '', timer, stopped = false, currentJid = '', currentName = '', taskData = { tasks: [], messages: [] }, anchorId = '';
   const remembered = new Map(), syncedAgenda = new Map(), addressBook = new Map(), addressAliases = new Map(), selected = new Map(), controls = new Map();
   let assignmentBusy = false, messageRequest = 0, tasksInFlight = null, indexInFlight = null, syncTimer, visibleCaptureTimer = null, visibleCaptureJid = '', visibleCaptureBusy = false, visibleCaptureRetryAt = 0;
+  let pendingTaskFingerprint = null;
   const capturedVisibleMessages = new Set();
+  const audioRecoveryAttempts = new Map();
+  let audioRecoveryBusy = false, audioRecoveryRetryAt = 0;
   let chatIndex = AsistoMatch.indexContacts([]), knownIndex = chatIndex, addressIndex = chatIndex;
   const extractJid = value => ((value || '').match(/(?:^|_)((?:[0-9]+@(?:s\.whatsapp\.net|c\.us|lid)|[0-9]+(?:-[0-9]+)?@g\.us))(?:_|$)/)?.[1] || '').replace('@c.us', '@s.whatsapp.net');
   const sameConversation = (left, right) => {
@@ -40,13 +43,19 @@
     return total > 0 && total <= 600 ? total : 0;
   };
   const localId = value => { let first = 2166136261, second = 5381; for (const char of value) { first = Math.imul(first ^ char.charCodeAt(0), 16777619); second = Math.imul(second, 33) ^ char.charCodeAt(0); } return 'asisto-local-' + (first >>> 0).toString(36) + (second >>> 0).toString(36); };
+  const fromOperator = (node, idNode = node) => {
+    const id = idNode?.getAttribute('data-id') || '';
+    if (id.startsWith('true_')) return true;
+    if (id.startsWith('false_')) return false;
+    return !!(node.closest('.message-out') || node.querySelector('.message-out'));
+  };
   const snapshot = (node, id) => {
     const pre = node.matches('[data-pre-plain-text]') ? node : node.querySelector('[data-pre-plain-text]');
     const at = visibleMessageAt(node, pre);
     const text = messageText(node);
     const media = isAudio(node) ? 'Audio' : node.querySelector('img, video, [data-icon="image"]') ? 'Imagen o video' : 'Mensaje';
     const capturedAt = new Date().toISOString();
-    return { id, jid: currentJid, at: Number.isFinite(at) ? new Date(at).toISOString() : capturedAt, observedAt: !Number.isFinite(at), fromMe: node.classList.contains('message-out') || !!node.querySelector('.message-out') || node.getAttribute('data-id')?.startsWith('true_') === true, text: (Number.isFinite(at) ? '' : '[Fecha original no visible en WhatsApp] ') + (text || `[${media} seleccionado sin texto visible]`) };
+    return { id, jid: currentJid, at: Number.isFinite(at) ? new Date(at).toISOString() : capturedAt, observedAt: !Number.isFinite(at), fromMe: node.dataset.asistoFromMe === 'true', text: (Number.isFinite(at) ? '' : '[Fecha original no visible en WhatsApp] ') + (text || `[${media} seleccionado sin texto visible]`) };
   };
   function improveSelection(node, id) {
     if (!selected.has(id)) return;
@@ -77,6 +86,8 @@
     return NaN;
   }
   const statusLabel = status => ({ pending: 'Sin guardar en HubSpot', saved: 'HubSpot', discarded: 'Descartada' }[status] || 'Asignada');
+  const whatsappMessageKey = '[data-id^="true_"], [data-id^="false_"]';
+  const messageKeyNode = node => node.matches(whatsappMessageKey) ? node : node.querySelector(whatsappMessageKey);
   function messageNodes() {
     const seenNodes = new Set(), seenIds = new Set(), usedRows = new Set(), result = [];
     const candidates = [...document.querySelectorAll('#main .message-in, #main .message-out, #main [data-testid="msg-container"], #main [data-id^="true_"], #main [data-id^="false_"], #main [data-pre-plain-text], #main [role="row"]')].filter(node => !node.closest('[data-asisto-owned]') && (!node.matches('[role="row"]') || node.querySelector('[data-pre-plain-text], audio, [data-icon*="audio"], [data-testid*="audio"], [data-icon="ptt-status"]')));
@@ -86,7 +97,7 @@
       if (seenNodes.has(node)) continue;
       const idNode = node.matches('[data-id^="true_"], [data-id^="false_"], [data-testid^="conv-msg-"][data-id]') ? node : node.querySelector('[data-id^="true_"], [data-id^="false_"], [data-testid^="conv-msg-"][data-id]'), pre = node.matches('[data-pre-plain-text]') ? node : node.querySelector('[data-pre-plain-text]');
       let id = extractMessageId(idNode?.getAttribute('data-id')) || (idNode?.getAttribute('data-testid')?.startsWith('conv-msg-') ? idNode.getAttribute('data-id') : '');
-      const at = visibleMessageAt(node, pre), fromMe = node.classList.contains('message-out') || !!node.closest('.message-out') || !!node.querySelector('.message-out');
+      const at = visibleMessageAt(node, pre), fromMe = fromOperator(node, idNode);
       const sourceJid = extractJid(idNode?.getAttribute('data-id'));
       if (!id) {
         const audio = isAudio(node), seconds = audioSeconds(node);
@@ -106,6 +117,7 @@
       }
       if (id && seenIds.has(id)) continue; seenNodes.add(node); if (id) { seenIds.add(id); usedRows.add(id); } node.dataset.asistoMessageId = id; node.classList.add('asisto-message-anchor'); result.push(node);
       node.dataset.asistoJid = currentJid;
+      node.dataset.asistoFromMe = String(fromMe);
       if (sourceJid) node.dataset.asistoSourceJid = sourceJid; else delete node.dataset.asistoSourceJid;
     }
     return result;
@@ -151,6 +163,7 @@
     positionControls();
     if (selected.size && !document.querySelector('.asisto-message-toolbar')) renderToolbar(nodes);
     if (!selected.size) document.querySelector('.asisto-message-toolbar')?.remove();
+    return nodes;
   }
   function positionControls() {
     const top = document.querySelector('#main')?.getBoundingClientRect().top || 0;
@@ -205,22 +218,69 @@
       for (const message of selectedMessages) if (selected.get(message.id) === message) selected.delete(message.id);
       renderMessageControls(); renderToolbar();
       chrome.runtime.sendMessage({ action: 'SET_CONTEXT', jid: currentJid, name: currentName, draftId: response.data?.draftId || '', refresh: true }).catch(() => {});
-      refreshTasks(true).catch(() => {});
+      refreshTasks(true, false).catch(() => {});
     };
     const feedback = document.createElement('span'); feedback.className = 'asisto-message-feedback'; feedback.setAttribute('role', 'alert');
     bar.append(title, all, none, from, destination, action, assign, feedback);
   }
-  async function refreshTasks(force = false) {
+  async function refreshTasks(force = false, notifyPanel = true) {
     if (!currentJid) return;
     if (!force && tasksInFlight?.jid === currentJid) return tasksInFlight.promise;
     const requestedJid = currentJid, generation = ++messageRequest;
     const request = { jid: requestedJid };
     request.promise = (async () => {
       const response = await chrome.runtime.sendMessage({ action: 'MESSAGES', jid: requestedJid });
-      if (!response?.data || currentJid !== requestedJid || generation !== messageRequest) return;
-      taskData = response.data; renderMessageControls();
+      if (!Array.isArray(response?.data?.tasks) || currentJid !== requestedJid || generation !== messageRequest) return;
+      taskData = response.data;
+      const nodes = renderMessageControls();
+      void recoverVisibleAudio(requestedJid, nodes, taskData);
+      const previous = pendingTaskFingerprint;
+      pendingTaskFingerprint = JSON.stringify(taskData.tasks.filter(task => task.status === 'pending')
+        .map(task => JSON.stringify([task.id, task.subject, task.taskStatus, task.updatedAt])).sort());
+      if (notifyPanel && previous !== null && previous !== pendingTaskFingerprint) {
+        const result = await chrome.runtime.sendMessage({ action: 'TASKS_UPDATED', jid: requestedJid }).catch(() => null);
+        if (!result?.ok && generation === messageRequest) pendingTaskFingerprint = previous;
+      }
     })().finally(() => { if (tasksInFlight === request) tasksInFlight = null; });
     tasksInFlight = request; return request.promise;
+  }
+  async function recoverVisibleAudio(jid, nodes, snapshot) {
+    const now = Date.now();
+    if (audioRecoveryBusy || now < audioRecoveryRetryAt || !nodes || snapshot.excluded ||
+        !Array.isArray(snapshot.messages) || document.visibilityState === 'hidden') return;
+    const present = new Set(snapshot.messages.map(row => row.fromMe + ':' + row.waId));
+    const candidates = [];
+    for (const [key, retryAt] of audioRecoveryAttempts) if (retryAt <= now) audioRecoveryAttempts.delete(key);
+    for (const node of nodes) {
+      if (!node.isConnected || node.dataset.asistoJid !== jid || !isAudio(node)) continue;
+      // A checkbox can have an inferred or synthetic ID. Replay only a real
+      // WhatsApp key for this chat and preserve the source JID and direction.
+      const dataId = messageKeyNode(node)?.getAttribute('data-id') || '';
+      const key = /^(true|false)_(\d{1,20}@(lid|s\.whatsapp\.net|c\.us)|\d{1,20}(?:-\d{1,20})?@g\.us)_([A-Za-z0-9]{10,128})(?:_(\d{1,20}@(lid|s\.whatsapp\.net|c\.us)))?$/.exec(dataId);
+      if (!key) continue;
+      const sourceJid = key[2].replace('@c.us', '@s.whatsapp.net'), fromMe = key[1] === 'true', id = key[4];
+      const group = sourceJid.endsWith('@g.us'), participant = key[5]?.replace('@c.us', '@s.whatsapp.net');
+      if (group ? !fromMe && !participant : participant) continue;
+      if (!sameConversation(sourceJid, jid) || present.has(fromMe + ':' + id)) continue;
+      const pre = node.matches('[data-pre-plain-text]') ? node : node.querySelector('[data-pre-plain-text]');
+      // A duration rendered on its own is not a reliable message clock.
+      if (!Number.isFinite(messageAt(pre?.getAttribute('data-pre-plain-text'))) &&
+          !node.querySelector('[data-testid="msg-meta"]') &&
+          (node.textContent?.match(/\b\d{1,2}:\d{2}\b/g) || []).length < 2) continue;
+      const at = visibleMessageAt(node, pre);
+      if (!Number.isFinite(at) || at < now - 48 * 60 * 60 * 1000 || at > now + 5 * 60 * 1000) continue;
+      const attemptKey = sourceJid + ':' + fromMe + ':' + id;
+      if (!audioRecoveryAttempts.has(attemptKey)) candidates.push({ at, attemptKey, message: { id, jid: sourceJid, fromMe, at: new Date(at).toISOString(), ...(participant ? { participant } : {}) } });
+    }
+    if (!candidates.length || jid !== currentJid) return;
+    const batch = candidates.sort((left, right) => right.at - left.at).slice(0, 3);
+    audioRecoveryBusy = true; audioRecoveryRetryAt = now + 30000;
+    for (const row of batch) audioRecoveryAttempts.set(row.attemptKey, now + 5 * 60000);
+    try {
+      const result = await chrome.runtime.sendMessage({ action: 'RECOVER_AUDIO', messages: batch.map(row => row.message) });
+      if (result?.error === 'local_agent_update_required') audioRecoveryRetryAt = Date.now() + 10 * 60000;
+    } catch { /* The regular poll retries when the local agent is available. */ }
+    finally { audioRecoveryBusy = false; }
   }
   function scheduleVisibleCapture() {
     if (!currentJid || !currentJid.includes('@') || visibleCaptureBusy || Date.now() < visibleCaptureRetryAt) return;
@@ -304,7 +364,13 @@
       // During a chat switch WhatsApp can show the new header while the old
       // messages are still mounted. Do not publish the former chat's ID.
       const activeJid = header ? ((changedName && jid === currentJid && jid !== namedGroup ? namedContact?.jid || '' : jid || known?.jid || localContact?.jid || '')) : '';
-      if (header && (currentJid !== activeJid || changedName)) { currentJid = activeJid; currentName = name; taskData = { tasks: [], messages: [] }; selected.clear(); anchorId = ''; chrome.runtime.sendMessage({ action: 'SET_CONTEXT', jid: currentJid, name: currentName }).catch(() => {}); if (currentJid) refreshTasks().catch(() => {}); }
+      if (header && (currentJid !== activeJid || changedName)) {
+        currentJid = activeJid; currentName = name;
+        taskData = { tasks: [], messages: [] }; pendingTaskFingerprint = null;
+        ++messageRequest; tasksInFlight = null; selected.clear(); anchorId = '';
+        chrome.runtime.sendMessage({ action: 'SET_CONTEXT', jid: currentJid, name: currentName }).catch(() => {});
+        if (currentJid) refreshTasks().catch(() => {});
+      }
       else if (header) currentName = name;
       if (!match) { button?.remove(); continue; }
       if (!button) { button = document.createElement('button'); button.className = 'asisto-task-badge'; button.type = 'button'; button.dataset.asistoOwned = '1'; button.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); if (event.isTrusted) chrome.runtime.sendMessage({ action: 'OPEN', jid: button.dataset.jid, name: button.dataset.name }).catch(() => {}); }); label.insertAdjacentElement('afterend', button); }

@@ -150,6 +150,41 @@ test('index contains contact labels and counts, respects exclusions and omits pr
  await service.saveConfig(scope,{excludedNames:['Juan']});assert.equal((await call('/index')).data.chats.length,0);
  assert.equal((await call('/drafts/'+id+'/publish',{revision:1,mapping})).data.error,'conversation_excluded');
 });
+test('pending tasks and message assignments are visible through either stored WhatsApp ID', async () => {
+ const lid = '123@lid', phone = '549111@s.whatsapp.net', unrelated = '549222@s.whatsapp.net';
+ await service.col('contacts').insertMany([
+   { ...scope, jid: lid, name: 'Juan', aliases: [lid] },
+   { ...scope, jid: phone, name: 'Juan', aliases: [lid] },
+   { ...scope, userId: 'other', jid: unrelated, name: 'Juan', aliases: [lid] },
+ ]);
+ await service.col('messages').insertOne({ _id: 'evidence', ...scope, jid: lid, id: 'wa-evidence', at: new Date() });
+ await service.col('drafts').updateOne({ _id: id }, { $set: { messageIds: ['evidence'] } });
+ const get = (route, jid) => call(route + '?jid=' + encodeURIComponent(jid));
+ const index = (await call('/index')).data;
+ assert.deepEqual(index.chats[0].aliases, [lid, phone]);
+ assert.equal(matchContact(index.chats, { jid: phone }).jid, lid);
+ for (const jid of [lid, phone]) {
+   assert.equal((await get('/drafts', jid)).data[0].id, id);
+   const overview = (await get('/messages', jid)).data;
+   assert.equal(overview.messages[0].assignments[0].draftId, id);
+ }
+ assert.deepEqual((await get('/drafts', unrelated)).data, []);
+ await service.saveConfig(scope, { excludedJids: [phone] });
+ assert.deepEqual((await call('/index')).data.chats, []);
+ assert.deepEqual((await get('/drafts', lid)).data, []);
+ assert.equal((await get('/messages', phone)).data.excluded, true);
+});
+test('ambiguous WhatsApp aliases do not open another chat’s tasks', async () => {
+ const lid = '123@lid', phone = '549111@s.whatsapp.net';
+ await service.col('contacts').insertMany([
+   { ...scope, jid: phone, aliases: [lid] },
+   { ...scope, jid: '549222@s.whatsapp.net', aliases: [lid] },
+ ]);
+ const index = (await call('/index')).data;
+ assert.deepEqual(index.chats[0].aliases, [lid]);
+ assert.deepEqual((await call('/drafts?jid=' + encodeURIComponent(phone))).data, []);
+ assert.equal((await call('/drafts?jid=' + encodeURIComponent(lid))).data[0].id, id);
+});
 test('task indicator remains pending until HubSpot save or explicit dismissal',async()=>{
  assert.equal((await call('/index')).data.chats[0].count,1);
  assert.equal((await call('/drafts/'+id+'/save',{revision:1,fields:{subject:'Editado'}})).status,200);

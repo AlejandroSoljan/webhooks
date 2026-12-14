@@ -335,6 +335,61 @@ test('an unavailable audio in the incoming batch never produces an incomplete dr
   assert.equal(await service.col('drafts').countDocuments(scope), 0);
   assert.equal((await service.col('jobs').findOne(scope)).state, 'pending');
 });
+
+test('a terminal local audio failure lets readable requests through without inventing an audio-only task', async () => {
+  const local = require('../src/support/local_transcription');
+  const unreadable = { text: '', audio: { seconds: 1 }, raw: 'fixture' };
+  const readable = message('readable-request', 0);
+  const audioOnlyJid = '456@s.whatsapp.net';
+  await service.col('sessions').insertOne({
+    _id: scopedId(scope, 'session'), ...scope, desired: 'connected', state: 'connected',
+  });
+  await local.settings(service, scope, { mode: 'local' });
+  await service.ingest(scope, readable);
+  await service.ingest(scope, message('unreadable-companion', 1, unreadable));
+  await service.ingest(scope, message('unreadable-alone', 1, { ...unreadable, jid: audioOnlyJid }));
+  now = new Date(+now + 180001);
+  for (let i = 0; i < 2; i++) assert.equal(await service.runOne(async () => {}, scope), true);
+  assert.equal(await service.col('drafts').countDocuments(scope), 0);
+
+  for (let i = 0; i < 2; i++) {
+    const { job } = await local.next(service, scope);
+    await local.complete(service, scope, { id: job.id, claim: job.claim, error: 'local_transcription_empty' });
+  }
+  now = new Date(+now + 30001);
+  for (let i = 0; i < 2; i++) assert.equal(await service.runOne(async () => {}, scope), true);
+
+  const tasks = await service.listDrafts(scope, undefined, 'tasks');
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].jid, readable.jid);
+  assert.equal(tasks[0].state, 'pending');
+  assert.ok(tasks[0].messageIds.includes(scopedId(scope, 'message', readable.jid, readable.id, false)));
+  assert.match(tasks[0].fields.description, /Manager no imprime la factura/);
+  assert.equal(await service.col('jobs').countDocuments({ ...scope, state: 'done' }), 2);
+  assert.equal(await service.col('local_transcriptions').countDocuments({
+    ...scope, state: 'failed', error: 'local_transcription_empty',
+  }), 2);
+  assert.equal((await local.next(service, scope)).job, null);
+});
+
+test('a waiting local transcript does not hold readable work past the analysis retries', async () => {
+  const local = require('../src/support/local_transcription');
+  await local.settings(service, scope, { mode: 'local' });
+  await service.ingest(scope, message('waiting-request', 0));
+  await service.ingest(scope, message('waiting-audio', 1, { text: '', audio: { seconds: 7 }, raw: 'fixture' }));
+  now = new Date(+now + 180001);
+  await service.runOne(async () => {}, scope);
+  assert.equal((await service.listDrafts(scope, undefined, 'tasks')).length, 0);
+  now = new Date(+now + 30001);
+  await service.runOne(async () => {}, scope);
+  assert.equal((await service.listDrafts(scope, undefined, 'tasks')).length, 0);
+  now = new Date(+now + 60001);
+  await service.runOne(async () => {}, scope);
+  assert.equal((await service.listDrafts(scope, undefined, 'tasks')).length, 1);
+  assert.equal(await service.col('local_transcriptions').countDocuments({ ...scope, state: 'pending' }), 1);
+  assert.equal(await service.col('jobs').countDocuments({ ...scope, state: 'done' }), 1);
+});
+
 test('ambiguous saved ownership surfaces new evidence without reopening old tickets', async () => {
   const [first] = await processMessages([message('old-a')]);
   await service.ingest(scope, message('old-b', 10));

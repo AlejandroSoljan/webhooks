@@ -103,6 +103,100 @@ test('hidden WhatsApp pauses polling and resuming preserves selected messages', 
   } finally { dom.window.close(); }
 });
 
+test('polling refreshes the open panel only when the current chat pending tasks change', async () => {
+  const { dom, w, calls } = await mount();
+  try {
+    const original = w.chrome.runtime.sendMessage;
+    const task = { id: 'one', subject: 'Problema de stock', status: 'pending', updatedAt: '1' };
+    let pending = [task], finishOldChat;
+    w.chrome.runtime.sendMessage = message => {
+      if (message.action !== 'MESSAGES') return original(message);
+      if (message.jid === '123@lid' && pending === null) return new Promise(resolve => { finishOldChat = resolve; });
+      return Promise.resolve({ data: { tasks: pending || [], messages: [] } });
+    };
+    const updates = () => calls.filter(call => call.action === 'TASKS_UPDATED').map(call => call.jid);
+    w.fixturePoll(); await pause();
+    assert.deepEqual(updates(), ['123@lid']);
+    pending = [{ id: 'saved', status: 'saved' }, { ...task }];
+    w.fixturePoll(); await pause();
+    assert.deepEqual(updates(), ['123@lid'], 'saved task changes do not refresh the pending task list');
+    pending = [{ ...task, updatedAt: '2' }];
+    w.fixturePoll(); await pause();
+    assert.deepEqual(updates(), ['123@lid', '123@lid'], 'updated evidence refreshes the same pending draft');
+
+    pending = null; w.fixturePoll(); await pause();
+    for (const row of w.document.querySelectorAll('#messages [data-id]')) row.dataset.id = row.dataset.id.replace('123@lid', '456@lid');
+    w.document.querySelector('#main header span').textContent = 'Cliente nuevo';
+    await pause();
+    finishOldChat({ data: { tasks: [{ ...task, updatedAt: '3' }], messages: [] } });
+    await pause();
+    assert.deepEqual(updates(), ['123@lid', '123@lid'], 'late responses cannot refresh the former chat');
+    pending = [task]; w.fixturePoll(); await pause();
+    assert.deepEqual(updates(), ['123@lid', '123@lid', '456@lid']);
+  } finally { dom.window.close(); }
+});
+
+function audioStamp(date) {
+  return `[${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}, ${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}] Cliente: `;
+}
+
+test('polling asks the agent once for exact missing recent audio in the active conversation', async () => {
+  const { dom, w, calls } = await mount([{ waId: 'AUDIO000002', fromMe: true, audio: true }]);
+  try {
+    const audioAt = new Date(Date.now() - 60000);
+    audioAt.setSeconds(0, 0);
+    const stamp = audioStamp(audioAt);
+    const messages = w.document.querySelector('#messages');
+    const [incoming, outgoing] = messages.querySelectorAll('[data-id]');
+    incoming.setAttribute('data-pre-plain-text', stamp);
+    outgoing.setAttribute('data-pre-plain-text', stamp);
+    for (const [key, date] of [
+      ['false_456@lid_OTHERCHAT01', stamp],
+      ['false_123@lid_NOAUDIODATE', ''],
+      ['false_123@lid_PASTAUDIO01', '[10:00, 01/01/2020] Cliente: '],
+    ]) {
+      const row = incoming.cloneNode(true);
+      row.dataset.id = key;
+      row.setAttribute('data-pre-plain-text', date);
+      messages.append(row);
+    }
+    w.fixturePoll(); await pause();
+    const recovery = () => calls.filter(call => call.action === 'RECOVER_AUDIO');
+    assert.equal(recovery().length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(recovery()[0].messages)), [{ id: 'AUDIO000001', jid: '123@lid', fromMe: false, at: audioAt.toISOString() }]);
+    w.fixturePoll(); await pause();
+    assert.equal(recovery().length, 1, 'the next poll does not request the same audio again');
+  } finally { dom.window.close(); }
+});
+
+test('group audio recovery requires the exact incoming participant when WhatsApp exposes it', async () => {
+  const { dom, w, calls } = await mount();
+  try {
+    const audioAt = new Date(Date.now() - 60000);
+    audioAt.setSeconds(0, 0);
+    const stamp = audioStamp(audioAt);
+    const messages = w.document.querySelector('#messages');
+    const [incoming] = messages.querySelectorAll('[data-id]');
+    const group = '10101-9901@g.us';
+    const rows = ['false_' + group + '_GROUPAUDIO01_54912345@c.us', 'false_' + group + '_GROUPAUDIO02', 'true_' + group + '_GROUPAUDIO03']
+      .map(key => {
+        const row = incoming.cloneNode(true);
+        row.dataset.id = key;
+        row.setAttribute('data-pre-plain-text', stamp);
+        return row;
+      });
+    w.document.querySelector('#main header span').textContent = 'Equipo fixture';
+    messages.replaceChildren(...rows);
+    await pause();
+    const recovery = calls.find(call => call.action === 'RECOVER_AUDIO');
+    assert.ok(recovery);
+    assert.deepEqual(JSON.parse(JSON.stringify(recovery.messages)), [
+      { id: 'GROUPAUDIO01', jid: group, fromMe: false, participant: '54912345@s.whatsapp.net', at: audioAt.toISOString() },
+      { id: 'GROUPAUDIO03', jid: group, fromMe: true, at: audioAt.toISOString() },
+    ]);
+  } finally { dom.window.close(); }
+});
+
 test('agenda and visible-name caches do not trigger repeated contact synchronization', async () => {
   const { dom, w } = await mount();
   try {

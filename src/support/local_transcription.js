@@ -1,10 +1,13 @@
-// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
 const crypto = require('node:crypto');
 const { fail, text, scopedId } = require('./core');
 async function mode(service, scope) { return (await service.col('settings').findOne(scope))?.transcriptionMode === 'local' ? 'local' : 'api'; }
 async function requireLocal(service, scope, row) {
   if (await mode(service, scope) !== 'local') return false;
-  await service.col('local_transcriptions').updateOne({ _id: row._id, ...scope }, { $setOnInsert: { ...scope, jid: row.jid, state: 'pending', createdAt: service.now() } }, { upsert: true });
+  const job = await service.col('local_transcriptions').findOneAndUpdate({ _id: row._id, ...scope },
+    { $setOnInsert: { ...scope, jid: row.jid, state: 'pending', createdAt: service.now() } },
+    { upsert: true, returnDocument: 'after', projection: { state: 1 } });
+  if (job?.state === 'failed') fail('local_transcription_unavailable', 422);
   fail('local_transcription_pending', 409);
 }
 async function settings(service, scope, body) {
@@ -40,7 +43,11 @@ async function complete(service, scope, body) {
   const job = await service.col('local_transcriptions').findOne({ _id: text(body.id, 64), ...scope, claim: body.claim, state: 'processing', leaseUntil: { $gt: service.now() } });
   if (!job) fail('local_transcription_claim_lost', 409);
   if (body.error) {
-    await service.col('local_transcriptions').updateOne({ _id: job._id, ...scope, claim: body.claim }, { $set: { state: 'failed', error: text(body.error, 160), updatedAt: service.now() } }); return { saved: false };
+    const failed = await service.col('local_transcriptions').updateOne({ _id: job._id, ...scope, claim: body.claim, state: 'processing' },
+      { $set: { state: 'failed', error: text(body.error, 160), updatedAt: service.now() }, $unset: { claim: '', leaseUntil: '' } });
+    if (!failed.matchedCount) fail('local_transcription_claim_lost', 409);
+    await service.enqueue(scope, job.jid, 0);
+    return { saved: false };
   }
   const transcript = text(body.text, 50000);
   if (!transcript.trim()) fail('local_transcription_empty');
