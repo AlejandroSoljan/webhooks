@@ -212,6 +212,39 @@ test('visible WhatsApp contact names enrich existing owned chats but never creat
  assert.equal(await service.col('contacts').countDocuments(),1);
  const saved=await service.col('drafts').findOne({_id:id});assert.equal(vault.open(saved.fields,id).contact,'Contacto WhatsApp');
 });
+test('visible WhatsApp text is authenticated, deduplicated, and queued for the normal task analyzer',async()=>{
+ const jid='5491111222233@s.whatsapp.net',at=new Date(Date.now()-30000);
+ const message={id:'visible-message-001',jid,at:at.toISOString(),fromMe:false,text:'Necesito revisar el cierre contable'};
+ const result=await call('/messages/visible',{jid,name:'Contacto visible',messages:[message,message,{...message,id:'old-message',at:new Date(+at-49*60*60*1000).toISOString()},{...message,id:'future-message',at:new Date(Date.now()+10*60*1000).toISOString()}]});
+ assert.equal(result.status,200);assert.equal(result.data.accepted,1);assert.equal(result.data.received,1);
+ const stored=await service.col('messages').findOne({...scope,jid,id:message.id});
+ assert.ok(stored);assert.equal(stored.source,'whatsapp-web-visible');assert.equal(stored.queued,true);assert.match(vault.open(stored.payload,stored._id).text,/cierre contable/);
+ const overview=await call('/messages?jid='+encodeURIComponent(jid));assert.equal(overview.data.messages.find(row=>row.waId===message.id).queued,true);
+ assert.equal(await service.col('jobs').countDocuments({...scope,jid,state:'pending'}),1);
+ const replay=await call('/messages/visible',{jid,name:'Contacto visible',messages:[message]});
+ assert.equal(replay.status,200);assert.equal(replay.data.accepted,0);assert.equal(await service.col('messages').countDocuments({...scope,jid}),1);
+ const foreign=await call('/messages/visible',{jid,name:'Contacto',messages:[{...message,jid:'999999@s.whatsapp.net'}]},{'test-user':'other'});
+ assert.equal(foreign.status,200);assert.equal(foreign.data.accepted,0);assert.equal(await service.col('messages').countDocuments({'tenantId':scope.tenantId,'userId':'other',jid}),0);
+});
+test('visible capture does not recreate a saved task when Baileys already stored the same message under a contact alias',async()=>{
+ const canonical='123@lid',alias='5491234567890@s.whatsapp.net',at=new Date(Date.now()-20000),body='El cliente confirmó que ya quedó resuelto';
+ await service.col('contacts').insertOne({_id:scopedId(scope,'contact',canonical),...scope,jid:canonical,name:'Cliente',aliases:[canonical,alias]});
+ await service.ingest(scope,{id:'baileys-existing-1',jid:canonical,fromMe:false,name:'Cliente',at,text:body});
+ const existing=await service.col('messages').findOne({...scope,id:'baileys-existing-1'});
+ await service.col('drafts').updateOne({_id:id},{$set:{jid:canonical,messageIds:[existing._id],state:'approved',hubspot:{state:'saved',ticketId:'ticket-123'}}});
+ const result=await call('/messages/visible',{jid:alias,name:'Cliente',messages:[{id:'visible-other-id',jid:alias,at:new Date(+at+20000).toISOString(),fromMe:false,text:'El cliente confirmó que ya quedó resuelto'}]});
+ assert.equal(result.status,200);assert.equal(result.data.accepted,0);
+ assert.equal(await service.col('messages').countDocuments({...scope,jid:canonical}),1);
+ const saved=await service.col('drafts').findOne({_id:id});assert.deepEqual(saved.messageIds,[existing._id]);assert.equal(saved.hubspot.ticketId,'ticket-123');
+});
+test('Baileys arriving after visible capture reconciles to one stored message',async()=>{
+ const jid='5491111222244@s.whatsapp.net',at=new Date(Date.now()-10000),body='La impresora ya quedó configurada';
+ const capture=await call('/messages/visible',{jid,name:'Contacto',messages:[{id:'visible-local-1',jid,at:at.toISOString(),fromMe:true,text:body}]});
+ assert.equal(capture.data.accepted,1);
+ const result=await service.ingest(scope,{id:'baileys-stable-1',jid,fromMe:true,name:'Contacto',at:new Date(+at+25000),text:'La impresora ya quedó   configurada'});
+ assert.equal(result.reconciled,true);assert.equal(await service.col('messages').countDocuments({...scope,jid}),1);
+ const stored=await service.col('messages').findOne({...scope,jid});assert.equal(stored.id,'baileys-stable-1');assert.equal(stored.source,'baileys-visible-reconciled');
+});
 test('WhatsApp address-book batches add names only to the current users existing task chats',async()=>{
  await service.col('drafts').insertOne({_id:'e'.repeat(64),...scope,jid:'456@s.whatsapp.net',revision:1,state:'pending',fields:vault.seal(fields,'e'.repeat(64)),source:vault.seal(fields,'e'.repeat(64)+':source')});
  const result=await call('/contacts',{contacts:[{jid:'123@lid',name:'Vane',aliases:['123@lid','549123@s.whatsapp.net']},{jid:'456@s.whatsapp.net',name:'Gime',aliases:['456@s.whatsapp.net']},{jid:'999@lid',name:'Ajeno',aliases:['999@lid']}]});
@@ -431,7 +464,7 @@ test('extension always selects the local agent account and never falls back to a
  assert.equal((await send()).data.tenantId, 'ALSO');
  assert.match(calls[0].url, /127\.0\.0\.1/);
  calls.length = 0; available = false;
- assert.equal((await send()).error, 'agent_not_authorized');
+ assert.equal((await send()).error, 'pc_approval_required');
  assert.equal(calls.length, 1, 'no remote browser-account fallback');
 });
 test('simultaneous panel requests retain their own agent token while one local login waits', async () => {

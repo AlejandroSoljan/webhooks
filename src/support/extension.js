@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.361 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.362 | Fecha: 2026-12-14
 const express = require('express');
 const crypto = require('node:crypto');
 const { ObjectId } = require('mongodb');
@@ -134,6 +134,15 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
       seen.add(key);
       const existingIds = contactJids.map(contactJid => scopedId(scope, 'message', contactJid, id, input.fromMe));
       if (await s.col('messages').findOne({ ...scope, _id: { $in: existingIds } }, { projection: { _id: 1 } })) continue;
+      const atStart = new Date(+at - 90000), atEnd = new Date(+at + 90000);
+      const recentRows = await s.col('messages').find({ ...scope, jid: { $in: contactJids }, fromMe: input.fromMe, source: { $ne: 'whatsapp-web-visible' }, at: { $gte: atStart, $lte: atEnd } }).limit(20).toArray();
+      let alreadyReceived = false;
+      for (const row of recentRows) {
+        const payload = s.vault.open(row.payload, row._id);
+        const normalize = value => String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+        if (payload?.text && normalize(payload.text) === normalize(body)) { alreadyReceived = true; break; }
+      }
+      if (alreadyReceived) continue;
       accepted.push({ id, jid: canonicalJid, at, fromMe: input.fromMe, text: body, source: 'whatsapp-web-visible' });
     }
     if (name) await s.col('contacts').updateOne(

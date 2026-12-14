@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 const source = fs.readFileSync(require.resolve('../extensions/whatsapp-support/content.js'), 'utf8');
 const matcher = fs.readFileSync(require.resolve('../extensions/whatsapp-support/matcher.js'), 'utf8');
-const pause = () => new Promise(resolve => setTimeout(resolve, 250));
+const pause = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 async function mount(serverMessages = []) {
   const dom = new JSDOM(`<div id="main"><header><span dir="auto">Tecnoaplicaciones Magali</span></header><div data-id="unrelated"></div><section id="messages">
     <div role="row" data-id="false_123@lid_AUDIO000001"><div class="message-in"><span data-icon="audio-play"></span></div></div>
@@ -209,6 +209,42 @@ test('a visible message without a WhatsApp DOM id is selectable and sends readab
     assert.match(request.messageIds[0], /^asisto-local-/);
     assert.equal(request.selectedMessages[0].text, 'Ahora sí');
     assert.equal(request.selectedMessages[0].at, new Date('2026-09-14T15:33:00').toISOString());
+  } finally { dom.window.close(); }
+});
+test('visible recent messages from both sides are automatically sent to the analyzer as a batch', async () => {
+  const { dom, w, calls } = await mount();
+  try {
+    const now = new Date(), stamp = `[${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}, ${now.getDate()}/${now.getMonth()+1}/${now.getFullYear()}] Magali: `;
+    const first = w.document.querySelector('[data-id="false_123@lid_TEXT0000001"]');
+    first.querySelector('[data-pre-plain-text]').setAttribute('data-pre-plain-text', stamp);
+    const next = w.document.createElement('div'); next.className = 'message-out'; next.dataset.id = 'true_123@lid_TEXT0000002';
+    next.innerHTML = `<div data-pre-plain-text="${stamp}"><span class="selectable-text">La respuesta ya fue enviada</span></div>`;
+    w.document.querySelector('#messages').append(next);
+    await pause(1800);
+    const sent = calls.filter(call => call.action === 'CAPTURE_VISIBLE');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].jid, '123@lid');
+    assert.equal(sent[0].messages.length, 2);
+    assert.deepEqual(Array.from(sent[0].messages, message => message.fromMe), [false, true]);
+    assert.deepEqual(Array.from(sent[0].messages, message => message.text), ['Ahora sí', 'La respuesta ya fue enviada']);
+    assert.ok(sent[0].messages.every(message => message.jid === '123@lid' && Number.isFinite(Date.parse(message.at))));
+  } finally { dom.window.close(); }
+});
+test('failed visible-message delivery is shown to the operator and is not treated as synchronized', async () => {
+  const { dom, w, calls } = await mount();
+  try {
+    const now = new Date(), stamp = `[${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}, ${now.getDate()}/${now.getMonth()+1}/${now.getFullYear()}] Magali: `;
+    const row = w.document.querySelector('[data-id="false_123@lid_TEXT0000001"]');
+    row.querySelector('[data-pre-plain-text]').setAttribute('data-pre-plain-text', stamp);
+    const original = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = async message => {
+      if (message.action === 'CAPTURE_VISIBLE') { calls.push(message); return { error: 'authentication_required' }; }
+      return original(message);
+    };
+    await pause(1800);
+    assert.equal(calls.filter(call => call.action === 'CAPTURE_VISIBLE').length, 1);
+    assert.match(w.document.querySelector('.asisto-capture-notice').textContent, /servidor necesita actualizarse/);
+    assert.equal(calls.filter(call => call.action === 'MESSAGES').length, 1, 'no refresca ni marca el lote como sincronizado tras el error');
   } finally { dom.window.close(); }
 });
 test('selection and its evidence survive scrolling, remounting and refreshes', async () => {

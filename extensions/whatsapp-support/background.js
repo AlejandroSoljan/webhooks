@@ -1,8 +1,8 @@
-// Asisto | Version: 5.00.269 | Fecha: 2026-09-29
+// Asisto | Version: 5.00.362 | Fecha: 2026-12-14
 const BASE = 'https://asistobot.com.ar/api/support/extension';
 const LOCAL = 'http://127.0.0.1:17658/extension-session';
 async function request(path, token, body, grant) {
-  const response = await fetch(BASE + path, { credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(30000), headers: {
+  const response = await fetch(BASE + path, { credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(['/session', '/index'].includes(path) ? 10000 : 30000), headers: {
     'X-Asisto-Extension-Id': chrome.runtime.id, Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json', 'X-Asisto-Extension': grant } : {}),
   }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) });
   if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('authentication_required');
@@ -15,7 +15,9 @@ async function authenticatedSession() {
   // to another tenant and must never select the extension's account.
   const local = await fetch(LOCAL, { cache: 'no-store', signal: AbortSignal.timeout(5000), headers: { 'X-Asisto-Local': '1', 'X-Asisto-Extension-Id': chrome.runtime.id } });
   if (local.status === 403) throw new Error('agent_access_denied');
-  if (!local.ok || !local.headers.get('content-type')?.includes('application/json')) throw new Error('agent_not_authorized');
+  if (local.status === 401) throw new Error('pc_approval_required');
+  if (local.status === 503) throw new Error('agent_profile_unavailable');
+  if (!local.ok || !local.headers.get('content-type')?.includes('application/json')) throw new Error('agent_response_invalid');
   const result = await local.json();
   const token = result.token;
   if (!/^[A-Za-z0-9_-]{43}$/.test(token || '')) throw new Error('agent_not_authorized');
@@ -40,10 +42,14 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     }).then(result => reply({ ok: true, ...result }), () => reply({ error: 'context_failed' }));
     return true;
   }
-  if (fromWhatsApp && !['INDEX', 'CONTACT', 'CONTACTS', 'MESSAGES', 'ASSIGN_MESSAGES', 'ACTIVE_CONTEXT'].includes(message.action)) return false;
+  if (fromWhatsApp && !['INDEX', 'CONTACT', 'CONTACTS', 'MESSAGES', 'ASSIGN_MESSAGES', 'CAPTURE_VISIBLE', 'ACTIVE_CONTEXT'].includes(message.action)) return false;
   (async () => {
     const { session, token } = await authenticatedSession();
     const api = (path, body, grant) => request(path, token, body, grant);
+    if (message.action === 'PANEL_INDEX' && fromPanel) {
+      const index = await api('/index');
+      return { session: { ...session, csrf: undefined }, index: { ...index, owner: session.tenantId + ':' + session.userId } };
+    }
     if (message.action === 'SESSION') return { ...session, csrf: undefined };
     if (message.action === 'INDEX') {
       if (sender.tab?.id) chrome.sidePanel.setOptions?.({ tabId: sender.tab.id, path: 'panel.html', enabled: true }).catch(() => {});
@@ -56,6 +62,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message.owner && message.owner !== session.tenantId + ':' + session.userId) throw new Error('account_changed');
     const id = encodeURIComponent(String(message.id || ''));
     switch (message.action) {
+      case 'LOCAL_TRANSCRIPTION': {
+        const response = await fetch('http://127.0.0.1:17658/transcription', { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(20000), headers: { 'Content-Type': 'application/json', 'X-Asisto-Local': '1', 'X-Asisto-Extension-Id': chrome.runtime.id }, body: JSON.stringify({ action: message.operation || 'status', mode: message.mode, owner: session.tenantId + ':' + session.userId }) });
+        if (!response.headers.get('content-type')?.includes('application/json') || response.status === 404 || response.status === 403) throw Error('local_agent_update_required');
+        const result = await response.json(); if (!response.ok) throw Error(result.error || 'local_agent_update_required'); return result;
+      }
       case 'WHATSAPP_STATUS': return api('/whatsapp/session');
       case 'WHATSAPP_CONNECT': return api('/whatsapp/session', {}, session.csrf);
       case 'CONTACT_CONTROL': return api('/contact-control?q=' + encodeURIComponent(String(message.query || '')));
@@ -64,6 +75,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       case 'CONTACTS': return api('/contacts', { contacts: Array.isArray(message.contacts) ? message.contacts : [] }, session.csrf);
       case 'DRAFTS': return api('/drafts?jid=' + encodeURIComponent(String(message.jid || '')));
       case 'MESSAGES': return api('/messages?jid=' + encodeURIComponent(String(message.jid || '')));
+      case 'CAPTURE_VISIBLE': return api('/messages/visible', { jid: String(message.jid || ''), name: String(message.name || ''), messages: Array.isArray(message.messages) ? message.messages : [] }, session.csrf);
       case 'ASSIGN_MESSAGES': return api('/messages/assign', { jid: String(message.jid || ''), messageIds: Array.isArray(message.messageIds) ? message.messageIds : [], selectedMessages: Array.isArray(message.selectedMessages) ? message.selectedMessages : [], destination: String(message.destination || ''), existingAction: String(message.existingAction || ''), reassign: message.reassign === true, duplicate: message.duplicate === true }, session.csrf);
       case 'DETAIL': return api('/drafts/' + id);
       case 'RESOLVE_FOLLOWUP': return api('/drafts/' + id + '/resolve-followup', { revision: message.revision, choice: message.choice, targetId: message.targetId }, session.csrf);
@@ -117,3 +129,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   return true;
 });
 chrome.action.onClicked.addListener(tab => { if (tab.id) { chrome.sidePanel.setOptions?.({ tabId: tab.id, path: 'panel.html', enabled: true }).catch(() => {}); chrome.sidePanel.open({ tabId: tab.id }).catch(() => {}); } });
+chrome.runtime.onInstalled?.addListener(async () => {
+  const pages = await chrome.tabs.query({url:'https://asistobot.com.ar/admin/support*'});
+  await Promise.allSettled(pages.filter(tab => tab.id).map(async tab => {
+    const target = {tabId:tab.id};
+    await chrome.scripting.insertCSS({target, files:['pairing-domain.css']});
+    await chrome.scripting.executeScript({target, files:['pairing-domain.js'], world:'MAIN'});
+  }));
+});
