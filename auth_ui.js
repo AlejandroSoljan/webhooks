@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.236 | Fecha: 2026-09-25
+// Asisto | Version: 5.00.364 | Fecha: 2026-12-14
 const { fields: restaurantFields, validateRestaurantConfig } = require('./restaurant_config');
 // auth_ui.js
 // Login + sesiones firmadas + menú (/app) + administración de usuarios (/admin/users)
@@ -6315,7 +6315,7 @@ function protectRoutes(app) {
     if (p.startsWith('/api/support/extension/')) return next();
     // These desktop endpoints authenticate their own device token (start is
     // limited pairing). Browser approval/revocation still require login here.
-    if (req.method === 'POST' && /^\/api\/support\/device\/(start|poll|heartbeat|session|messages|contacts|work)$/.test(p)) return next();
+    if (req.method === 'POST' && /^\/api\/support\/device\/(?:start|poll|heartbeat|session|messages|contacts|work|transcription\/(?:settings|next|complete))$/.test(p)) return next();
 
     // públicas
     if (

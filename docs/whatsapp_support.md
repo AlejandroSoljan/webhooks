@@ -1,4 +1,4 @@
-<!-- Asisto | Version: 5.00.178 | Fecha: 2026-09-20 -->
+<!-- Asisto | Version: 5.00.364 | Fecha: 2026-12-14 -->
 # Tickets desde WhatsApp: agente personal en cada PC
 
 ## Detección de pedidos en tandas
@@ -170,8 +170,13 @@ Base `/api/support/device`:
 | `POST /session` | Token + lease; publica estado y QR propios |
 | `POST /messages` | Token + lease; entrega mensajes del propietario autenticado |
 | `POST /work` | Token + lease; procesa un trabajo de ese usuario |
+| `POST /transcription/settings` | Token del dispositivo aprobado; selecciona API o transcripción local |
+| `POST /transcription/next` | Token + lease; entrega un audio de la cola local |
+| `POST /transcription/complete` | Token + lease; guarda la transcripción cifrada y reencola el chat |
 
 La API de revisión permanece en `/api/support`. `/status` informa el agente de la PC del usuario, no un worker global. HubSpot se habilita únicamente cuando la variable del backend está activa y existe una credencial para el tenant.
+
+Los tres endpoints de transcripción local pasan el middleware global de sesión para evitar una redirección HTML a /login; el router sigue exigiendo el token del dispositivo aprobado y next/complete verifican además su lease. Un token inválido devuelve 401 JSON. La cola local no vuelve a la API si falla el modelo o el agente.
 
 ## Compilación, pruebas y despliegue
 
