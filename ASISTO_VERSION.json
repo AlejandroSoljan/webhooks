@@ -1,8 +1,8 @@
 {
   "proyecto": "Asisto Webhooks",
-  "version": "5.00.365",
-  "fecha": "2026-12-14",
-  "rama": "codex/continue-after-unreadable-audio",
+  "version": "5.00.366",
+  "fecha": "2026-12-15",
+  "rama": "codex/asisto-agent-heartbeat-repair",
   "politica": "Los archivos de codigo y documentacion llevan cabecera. JSON, binarios e imagenes se registran aqui para preservar su formato.",
-  "date": "2026-12-14"
+  "date": "2026-12-15"
 }

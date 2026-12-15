@@ -343,6 +343,8 @@ Desde agente 4.05.17, `api_mensajes_limite_unidad=clientes` interpreta `api_mens
 
 La [continuidad del análisis y la recuperación de audios](whatsapp_support.md#continuidad-del-análisis-y-recuperación-de-audios) documentan qué se procesa cuando un audio no está disponible, cómo se solicita al agente local y cómo se actualiza el panel.
 
+El [actualizador y la cola de tareas](whatsapp_support.md#actualización-y-cola-de-tareas) documentan la validación del latido, el análisis de respaldo y el estado de los mensajes.
+
 ## 14. APIs y ejemplos
 
 ### Clasificación de acceso

@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.366 | Fecha: 2026-12-15
 const express = require('express');
 const crypto = require('node:crypto');
 const { ObjectId } = require('mongodb');
@@ -147,8 +147,14 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     const contact = contactFor(jid);
     if (contactExcluded(contact, await s.config(scope))) return { jid, excluded: true, tasks: [], messages: [] };
     const jids = contact.aliases;
-    const rows = await s.col('messages').find({ ...scope, jid: { $in: jids } }).sort({ at: -1, _id: -1 }).limit(500).toArray();
-    const drafts = await s.col('drafts').find({ ...scope, jid: { $in: jids }, state: { $ne: 'merged' } }).sort({ updatedAt: -1 }).limit(100).toArray();
+    const [rows, drafts, jobs, session] = await Promise.all([
+      s.col('messages').find({ ...scope, jid: { $in: jids } }).sort({ at: -1, _id: -1 }).limit(500).toArray(),
+      s.col('drafts').find({ ...scope, jid: { $in: jids }, state: { $ne: 'merged' } }).sort({ updatedAt: -1 }).limit(100).toArray(),
+      s.col('jobs').find({ ...scope, _id: { $in: jids.map(id => scopedId(scope, 'job', id, 'live')) } },
+        { projection: { jid: 1, state: 1, completedAt: 1 } }).toArray(),
+      s.col('sessions').findOne(scope, { projection: { historyResumeAt: 1 } }),
+    ]);
+    const jobsByJid = new Map(jobs.map(job => [job.jid, job]));
     const tasks = drafts.map(row => {
       const fields = s.vault.open(row.fields, row._id);
       const status = row.state === 'ignored' ? 'discarded' : (row.hubspot?.pendingFollowup || row.sourceChanged || row.reconciliationRequired) ? 'pending' : row.hubspot?.ticketId ? 'saved' : 'pending';
@@ -158,7 +164,15 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     for (const task of tasks) for (const messageId of task.messageIds) {
       const list = assignments.get(messageId) || []; list.push({ draftId: task.id, shortId: task.shortId, subject: task.subject, status: task.status, ticketId: task.ticketId }); assignments.set(messageId, list);
     }
-    return { jid, tasks: tasks.map(({ messageIds, ...task }) => task), messages: rows.map(row => ({ waId: row.id, at: row.at, fromMe: !!row.fromMe, audio: !!row.audio, seconds: row.audio?.seconds || 0, queued: !!row.queued, assignments: assignments.get(row._id) || [] })) };
+    const messages = rows.map(row => {
+      const assigned = assignments.get(row._id) || [];
+      const job = jobsByJid.get(row.jid);
+      const awaitingAnalysis = job && !row.taskExcluded && !assigned.length && s.liveEvidence(scope, row, session?.historyResumeAt) &&
+        (!job.completedAt || row.receivedAt > job.completedAt);
+      const analysis = awaitingAnalysis && ['pending', 'processing', 'failed'].includes(job.state) ? job.state : null;
+      return { waId: row.id, at: row.at, fromMe: !!row.fromMe, audio: !!row.audio, seconds: row.audio?.seconds || 0, queued: !!row.queued, analysis, assignments: assigned };
+    });
+    return { jid, tasks: tasks.map(({ messageIds, ...task }) => task), messages };
   }));
   router.post('/messages/visible', route(async (req, s, scope) => {
     const jid = text(req.body.jid, 200), name = text(req.body.name || '', 200);

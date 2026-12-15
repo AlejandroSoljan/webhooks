@@ -12,6 +12,7 @@ const { HubSpotContract } = require('./hubspot');
 const { hubspotCredential } = require('./hubspot_config');
 const { createDeviceRouter, deviceLeaseId } = require('./devices');
 const { createExtensionRouter } = require('./extension');
+const { startQueuedTaskWorker } = require('./queued_task_worker');
 
 function createRouter({ getService, hubspotFactory = token => new HubSpotContract(token), publicOrigin, hubspotEnabled = process.env.SUPPORT_HUBSPOT_ENABLED === 'true', env = process.env }) {
   const router = express.Router();
@@ -111,15 +112,19 @@ function mountSupport(app) {
     res.json({ ready: checks.every(check => check.ok), checks, workerRunning, queuedMessages });
   });
   // Resolve the shared DB on every request; db.js may disconnect an idle client.
-  const getService = async () => {
+  const getService = async ({ offlineAnalysis = false } = {}) => {
     const db = await getDb();
     if (!await db.collection('support_migrations').findOne({ _id: '001' })) fail('support_migration_required', 503);
-    return new SupportService(db, vault, { transcribe: asistoTranscriber(), titleAnalyzer: asistoTitleAnalyzer() });
+    return new SupportService(db, vault, {
+      transcribe: offlineAnalysis ? null : asistoTranscriber(),
+      titleAnalyzer: asistoTitleAnalyzer(), allowPaidTranscription: !offlineAnalysis,
+    });
   };
   if (configuration.ready) {
     app.use('/api/support/device', createDeviceRouter({ getService, publicOrigin }));
     app.use('/api/support/extension', createExtensionRouter({ getService }));
     app.use('/api/support', createRouter({ getService, publicOrigin }));
+    startQueuedTaskWorker({ getService: () => getService({ offlineAnalysis: true }) });
   }
   else app.use('/api/support', (req, res) => {
     try { scopeOf(req.user); } catch { return res.status(403).json({ error: 'forbidden' }); }

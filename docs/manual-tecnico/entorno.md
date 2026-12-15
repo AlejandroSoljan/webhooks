@@ -140,7 +140,7 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `SUPPORT_ACTIVE_KEY` | [src/support/crypto.js:36](../../src/support/crypto.js#L36); [src/support/crypto.js:37](../../src/support/crypto.js#L37) |
 | `SUPPORT_ENABLED` | [src/support/config.js:13](../../src/support/config.js#L13) |
 | `SUPPORT_ENCRYPTION_KEYS` | [src/support/crypto.js:36](../../src/support/crypto.js#L36); [src/support/crypto.js:37](../../src/support/crypto.js#L37) |
-| `SUPPORT_HUBSPOT_ENABLED` | [src/support/routes.js:16](../../src/support/routes.js#L16) |
+| `SUPPORT_HUBSPOT_ENABLED` | [src/support/routes.js:17](../../src/support/routes.js#L17) |
 | `SUPPORT_PUBLIC_ORIGIN` | [src/support/config.js:8](../../src/support/config.js#L8) |
 | `SUPPORT_TASK_MODEL` | [src/support/title_analyzer.js:69](../../src/support/title_analyzer.js#L69) |
 | `SUPPORT_TRANSCRIBER_MODEL` | [src/support/baileys.js:162](../../src/support/baileys.js#L162); [src/support/transcriber.js:12](../../src/support/transcriber.js#L12) |

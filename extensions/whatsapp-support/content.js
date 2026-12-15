@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.366 | Fecha: 2026-12-15
 (() => {
   let chats = [], knownChats = [], owner = '', timer, stopped = false, currentJid = '', currentName = '', taskData = { tasks: [], messages: [] }, anchorId = '';
   const remembered = new Map(), syncedAgenda = new Map(), addressBook = new Map(), addressAliases = new Map(), selected = new Map(), controls = new Map();
@@ -139,14 +139,16 @@
       // WhatsApp replaces #main while retaining the same conversation IDs.
       // Reattach cached controls instead of keeping invisible detached inputs.
       if (main && holder.parentElement !== main) main.append(holder);
-      const rowAssignments = row?.assignments || [], analyzing = row?.queued === true && rowAssignments.length === 0;
+      const rowAssignments = row?.assignments || [];
+      const analysis = row && Object.hasOwn(row, 'analysis') ? row.analysis : row?.queued === true ? 'pending' : null;
+      const analyzing = !rowAssignments.length && ['pending', 'processing'].includes(analysis);
       // Checked means "selected for the next action". Existing assignments
       // use the indeterminate state so they never look selected forever.
       check.checked = selected.has(id);
       check.indeterminate = (rowAssignments.length > 0 && !check.checked) || (analyzing && !check.checked);
       check.classList.toggle('assigned', rowAssignments.length > 0);
       check.classList.toggle('analyzing', analyzing);
-      check.title = rowAssignments.length ? rowAssignments.map(assignment => `${statusLabel(assignment.status)} · ${assignment.subject || assignment.shortId}`).join('\n') : analyzing ? 'Recibido por Asisto · analizando para detectar la tarea' : 'Seleccionar este mensaje para una tarea';
+      check.title = rowAssignments.length ? rowAssignments.map(assignment => `${statusLabel(assignment.status)} · ${assignment.subject || assignment.shortId}`).join('\n') : analyzing ? 'Asisto está analizando este mensaje' : analysis === 'failed' ? 'Asisto recibió el mensaje y el análisis quedó sin terminar' : 'Seleccionar este mensaje para una tarea';
       check.setAttribute('aria-label', check.title);
       check.onchange = event => { event.stopPropagation(); anchorId = id; if (check.checked) selected.set(id, snapshot(node, id)); else selected.delete(id); check.indeterminate = (rowAssignments.length > 0 && !check.checked) || (analyzing && !check.checked); renderToolbar(); };
       check.onclick = event => { event.stopPropagation(); };

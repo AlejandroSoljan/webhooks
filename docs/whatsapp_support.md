@@ -1,6 +1,14 @@
 <!-- Asisto | Version: 5.00.364 | Fecha: 2026-12-14 -->
 # Tickets desde WhatsApp: agente personal en cada PC
 
+## Actualización y cola de tareas
+
+El actualizador de Windows desde 5.00.366 mide el latido por su instante UTC y usa como corte el inicio del agente nuevo. La extensión se copia a la carpeta existente sin depender del resultado de esa comprobación. Si el agente informa un problema, el resultado distingue la extensión disponible y el estado del agente. Se conserva el perfil vinculado.
+
+El servidor revisa periódicamente la cola de chats recientes que ya recibieron mensajes. Si el agente deja de pedir trabajo, el servidor toma los chats vencidos de usuarios autorizados. Baileys y la transcripción se mantienen en la PC. Los borradores se arman con la evidencia disponible y las notas sin transcripción siguen en la cola de la PC.
+
+El guion ámbar de un mensaje corresponde a un análisis abierto de ese chat. Una recepción confirmada no mantiene el guion cuando el trabajo terminó. Si el análisis quedó sin terminar, el detalle del control informa ese estado. La asociación de mensajes con tareas sigue mostrándose en el mismo lugar.
+
 ## Continuidad del análisis y recuperación de audios
 
 Cuando el transcriptor local informa un fallo o el audio tampoco está disponible para descargar, Asisto analiza los mensajes que sí pudo leer. Si el agente todavía está transcribiendo, espera los reintentos normales de la cola y luego avanza con la evidencia disponible. La nota queda en WhatsApp y su transcripción sigue disponible para reintentar. Un audio sin texto por sí solo no genera una tarea. Si más adelante llega la transcripción, el chat se analiza otra vez con esa evidencia.
@@ -9,7 +17,7 @@ Baileys continúa recibiendo los chats habilitados. Si la extensión 1.0.80 ve u
 
 El panel actualiza las tareas del chat abierto con su consulta periódica y conserva el borrador en edición. El índice y el panel usan los vínculos guardados entre teléfono e identificador de WhatsApp dentro del mismo usuario. Si los vínculos discrepan, Asisto muestra solo los datos del identificador exacto.
 
-En una PC ya vinculada, ejecutar Actualizar.cmd del paquete 5.00.365 copia el agente y la extensión a sus carpetas actuales. Luego recargar Asisto en chrome://extensions y WhatsApp Web. El perfil y la cola siguen en la misma PC.
+En una PC ya vinculada, ejecutar Actualizar.cmd del paquete 5.00.366 copia el agente y la extensión a sus carpetas actuales. Luego recargar Asisto en chrome://extensions y WhatsApp Web. El perfil y la cola siguen en la misma PC.
 
 ## Detección de pedidos en tandas
 
