@@ -172,7 +172,9 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
       const phoneKeys = [...candidates].filter(key => parseSourceKey(key)?.jid.endsWith('@s.whatsapp.net'));
       if (candidates.size === 1 || (candidates.size === 2 && phoneKeys.length === 1)) keys.push([id, phoneKeys[0] || one]);
     }
-    return { keys };
+    const aliases = Object.fromEntries([...new Set(keys.map(([, key]) => parseSourceKey(key).jid))]
+      .map(jid => [jid, contacts(jid).aliases]).filter(([, addresses]) => addresses.length > 1));
+    return Object.keys(aliases).length ? { keys, aliases } : { keys };
   }));
   router.get('/messages', route(async (req, s, scope) => {
     const jid = text(req.query.jid, 200);

@@ -51,7 +51,8 @@ test('bare WhatsApp row IDs require a server-verified key and reject a prior cha
     const keys = { BARE00000001: 'false_123@lid_BARE00000001', BARE00000002: 'true_456@lid_BARE00000002',
       BARE00000003: 'false_789@lid_BARE00000003' };
     w.chrome.runtime.sendMessage = async message => {
-      if (message.action === 'MESSAGE_KEYS') return { data: { keys: message.ids.map(id => [id, keys[id]]) } };
+      if (message.action === 'MESSAGE_KEYS') return { data: { keys: message.ids.map(id => [id, keys[id]]),
+        aliases: { '789@lid': ['789@lid','5491100000000@s.whatsapp.net'] } } };
       if (message.action === 'MESSAGES' && message.jid === '456@lid') {
         calls.push(message);
         return { data: { jid: message.jid, excluded: true, tasks: [], messages: [] } };
@@ -80,7 +81,7 @@ test('bare WhatsApp row IDs require a server-verified key and reject a prior cha
     assert.ok(calls.some(call => call.action === 'MESSAGES' && call.jid === '456@lid'));
     const third = row.cloneNode(true);
     third.dataset.id = 'BARE00000003';
-    heading.dataset.jid = '789@lid';
+    heading.dataset.jid = '5491100000000@s.whatsapp.net';
     heading.querySelector('span').textContent = 'Tercer contacto';
     next.replaceWith(third);
     await pause(500);

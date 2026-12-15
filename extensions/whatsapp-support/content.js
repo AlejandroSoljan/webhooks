@@ -114,6 +114,16 @@
         if (key?.id === id) byId.set(id, byId.has(id) ? null : key);
       }
       snapshot.keys = new Map(snapshot.rows.filter(row => byId.get(row.id)).map(row => [row.node, byId.get(row.id)]));
+      snapshot.aliases = new Map();
+      for (const { sourceJid } of snapshot.keys.values()) {
+        const pair = response?.data?.aliases?.[sourceJid];
+        if (!Array.isArray(pair) || pair.length !== 2 || !pair.includes(sourceJid)) continue;
+        const other = pair.find(value => value !== sourceJid);
+        if (!normalizeJid(other) || ![sourceJid, other].some(jid => jid.endsWith('@lid')) ||
+            ![sourceJid, other].some(jid => jid.endsWith('@s.whatsapp.net'))) continue;
+        snapshot.aliases.set(sourceJid, other);
+        snapshot.aliases.set(other, sourceJid);
+      }
       snapshot.retryAt = Date.now() + 30_000;
       keySnapshot = snapshot;
       scheduleUpdate();
@@ -391,6 +401,8 @@
     if (!header || !name) return { jid: '', name };
     const bare = bareRows();
     if (bare.length && !sameRows(keySnapshot, bare)) return { jid: '', name };
+    const aliases = bare.length ? keySnapshot.aliases : null;
+    const sameAddress = (a, b) => !!b && (a === b || aliases?.get(a) === b);
     const rows = keyedRows();
     if (bare.length && !rows.length) return { jid: '', name };
     const actualIds = [...new Set(rows.map(row => row.sourceJid))];
@@ -398,23 +410,23 @@
     const selected = selectedRows.map(target => ({ name: labelText(contactLabel(target)), jid: directIdentity(target) }));
     if (selected.some(row => row.name && normalizeName(row.name) !== normalizeName(name))) return { jid: '', name };
     const evidence = [directIdentity(header), ...selected.filter(row => row.name).map(row => row.jid)].filter(Boolean);
-    const jid = evidence[0] || actualIds[0] || '';
-    if (!jid || evidence.some(id => id !== jid) || actualIds.some(id => id !== jid)) return { jid: '', name };
+    const jid = actualIds[0] || evidence[0] || '';
+    if (!jid || evidence.some(id => !sameAddress(jid, id)) || actualIds.some(id => !sameAddress(jid, id))) return { jid: '', name };
     const named = [...addressBook.values()].filter(contact => normalizeName(contact.name) === normalizeName(name));
-    if (named.length && !named.some(contact => contact.aliases.includes(jid))) return { jid: '', name };
+    if (named.length && !named.some(contact => contact.aliases.some(id => sameAddress(jid, id)))) return { jid: '', name };
     // WhatsApp can mount the new title and the former keyed messages in
     // separate renders. A matching old JID is not evidence for a new header.
     const sameName = lastConfirmed && normalizeName(lastConfirmed.name) === normalizeName(name);
-    if (!evidence.length && lastConfirmed && ((lastConfirmed.jid === jid) !== !!sameName)) return { jid: '', name };
-    const repeat = lastConfirmed?.jid === jid && sameName;
+    if (!evidence.length && lastConfirmed && (!!sameAddress(jid, lastConfirmed.jid) !== !!sameName)) return { jid: '', name };
+    const repeat = lastConfirmed && sameAddress(jid, lastConfirmed.jid) && sameName;
     const matchingSender = rows.some(({ node, fromMe }) => {
       if (fromMe || jid.endsWith('@g.us')) return false;
       const pre = node.matches('[data-pre-plain-text]') ? node : node.querySelector('[data-pre-plain-text]');
       const sender = /^\[[^\]]+\]\s*(.+?):\s*$/.exec(pre?.getAttribute('data-pre-plain-text') || '')?.[1];
       return sender && normalizeName(sender) === normalizeName(name);
     });
-    const matchingPhone = normalizeJid(/^[+\d\s().-]{7,}$/.test(name) ? name.replace(/\D/g, '') + '@s.whatsapp.net' : '') === jid;
-    const namedMatch = named.length === 1 && named[0].aliases.includes(jid);
+    const matchingPhone = sameAddress(jid, normalizeJid(/^[+\d\s().-]{7,}$/.test(name) ? name.replace(/\D/g, '') + '@s.whatsapp.net' : ''));
+    const namedMatch = named.length === 1 && named[0].aliases.some(id => sameAddress(jid, id));
     if (!evidence.length && !repeat && !matchingSender && !matchingPhone && !namedMatch) return { jid: '', name };
     return { jid, name };
   }

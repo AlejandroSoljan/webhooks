@@ -78,7 +78,10 @@ test('short row IDs resolve only to unique Baileys evidence in the authorized sc
  assert.equal((await call(path,{ids:['bad']})).status,400);
  await verifyPair(jid,'5491111119876@s.whatsapp.net');
  await service.col('messages').insertMany([row('ALIASMATCH01'),row('ALIASMATCH01','5491111119876@s.whatsapp.net')]);
- assert.deepEqual((await call(path,{ids:['ALIASMATCH01']})).data,{keys:[['ALIASMATCH01','false_5491111119876@s.whatsapp.net_ALIASMATCH01']]});
+ assert.deepEqual((await call(path,{ids:['ALIASMATCH01']})).data,{
+   keys:[['ALIASMATCH01','false_5491111119876@s.whatsapp.net_ALIASMATCH01']],
+   aliases:{'5491111119876@s.whatsapp.net':['5491111119876@s.whatsapp.net',jid]},
+ });
 });
 
 test('a verified key identifies an excluded conversation without returning its tasks or evidence', async () => {
