@@ -6,6 +6,13 @@ const { JSDOM } = require('jsdom');
 const html = fs.readFileSync(require.resolve('../extensions/whatsapp-support/panel.html'), 'utf8').replace('<script src="panel.js"></script>', '');
 const source = fs.readFileSync(require.resolve('../extensions/whatsapp-support/panel.js'), 'utf8');
 const pause = () => new Promise(resolve => setTimeout(resolve, 35));
+test('the WhatsApp installation page links to the matching current desktop and extension packages', () => {
+  const version = JSON.parse(fs.readFileSync(require.resolve('../ASISTO_VERSION.json'), 'utf8')).version;
+  const extensionVersion = JSON.parse(fs.readFileSync(require.resolve('../extensions/whatsapp-support/manifest.json'), 'utf8')).version;
+  const page = fs.readFileSync(require.resolve('../src/support/panel.html'), 'utf8');
+  assert.match(page, new RegExp(`/static/downloads/AsistoTareas-${version}\\.zip`));
+  assert.match(page, new RegExp(`/static/downloads/AsistoChrome-${extensionVersion}\\.zip`));
+});
 const verifiedContext = (name, overrides = {}) => ({
   jid: '111@lid', owner: 'ALSO:also', name, contextEpoch: 1000, refreshAt: 1, ...overrides,
 });
