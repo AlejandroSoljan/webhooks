@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const taskGrouping = require('./task_grouping');
 const MAX_TASK_ATTEMPTS = 3;
 const AUDIO_WITHOUT_TEXT = new Set(['local_transcription_unavailable', 'audio_file_unavailable', 'audio_limit_exceeded', 'invalid_audio_path', 'desktop_audio_required']);
+const RETRYABLE_RECOVERED_AUDIO = ['local_audio_unavailable_or_too_large', 'local_audio_or_connection_failed'];
 const { fail, scopedId, hash, settings, excluded, groupTasks, analyze, ANALYZER_VERSION, GROUPING_VERSION, text, range } = require('./core');
 
 class SupportService {
@@ -159,6 +160,39 @@ class SupportService {
     }, { upsert: true });
     return { jid, ...identity };
   }
+  async retryRecoveredLocalAudio(scope, row) {
+    if (!row.audioRecoveredAt || row.audio?.seconds > 1800 || row.audio?.bytes > 32 * 1024 * 1024) return;
+    await this.col('local_transcriptions').updateOne({
+      _id: row._id, ...scope, state: 'failed', error: { $in: RETRYABLE_RECOVERED_AUDIO },
+      $or: [{ updatedAt: { $lte: row.audioRecoveredAt } }, { updatedAt: { $exists: false } }],
+    }, {
+      $set: { state: 'pending', updatedAt: this.now() },
+      $unset: { error: '', claim: '', leaseUntil: '' },
+    });
+  }
+  async hydrateAudioReplay(scope, row, message, boundary) {
+    if (!row?.audio || row.taskExcluded || !message.audio || typeof message.raw !== 'string' ||
+        !message.raw || message.raw.length > 64000 || (message.source && message.source !== 'baileys')) return false;
+    const payload = this.vault.open(row.payload, row._id);
+    if (payload.raw || payload.transcribed || String(payload.text || '').trim()) return false;
+    let replay;
+    try { replay = JSON.parse(message.raw); } catch { return false; }
+    const fromMe = !!message.fromMe;
+    if (!replay?.message || replay.key?.remoteJid !== message.jid || replay.key?.id !== message.id || !!replay.key?.fromMe !== fromMe) return false;
+    const live = this.liveEvidence(scope, row, boundary || (row.historical ? await this.historyBoundary(scope) : null));
+    const audioRecoveredAt = this.now();
+    const hydrated = await this.col('messages').updateOne({
+      _id: row._id, ...scope, jid: message.jid, id: message.id, fromMe,
+      taskExcluded: { $ne: true }, payload: row.payload,
+    }, { $set: { payload: this.vault.seal({ ...payload, raw: message.raw }, row._id), audioRecoveredAt, ...(live ? { queued: false } : {}) } });
+    if (!hydrated.modifiedCount) return false;
+    if (live) {
+      await this.retryRecoveredLocalAudio(scope, { ...row, audioRecoveredAt });
+      await this.enqueueLiveBatch(scope, row.jid, 0);
+      await this.col('messages').updateOne({ _id: row._id, ...scope }, { $set: { queued: true } });
+    }
+    return true;
+  }
   async ingest(scope, message, { historical = false } = {}) {
     const config = await this.config(scope);
     if (!/^(?:[^@]+@(s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us)$/.test(String(message?.jid || '')) || !message.id || !Number.isFinite(+message.at) || message.at > new Date(+this.now() + 300000)) return { ignored: true };
@@ -208,6 +242,7 @@ class SupportService {
         { $set: { historical: false, queued: false } }
       );
       const previous = await this.col('messages').findOne({ _id, ...scope });
+      if (await this.hydrateAudioReplay(scope, previous, message, boundary)) return { id: _id, recovered: true, audioRecovered: true };
       if (previous?.queued) return { id: _id, duplicate: true };
       await this.enqueueMessage(scope, previous || doc, config.inactivityMs);
       await this.col('messages').updateOne({ _id, ...scope }, { $set: { queued: true } });
@@ -310,6 +345,8 @@ class SupportService {
     const rows = await this.col('messages').find({ ...owner, queued: false }).limit(100).toArray();
     for (const row of rows) {
       const scope = { tenantId: row.tenantId, userId: row.userId };
+      if (row.audioRecoveredAt && !await this.excludedChat(scope, row) && this.liveEvidence(scope, row, row.historical ? await this.historyBoundary(scope) : null))
+        await this.retryRecoveredLocalAudio(scope, row);
       await this.enqueueMessage(scope, row, (await this.config(scope)).inactivityMs);
       await this.col('messages').updateOne({ _id: row._id, ...scope }, { $set: { queued: true } });
     }

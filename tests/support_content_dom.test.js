@@ -169,6 +169,28 @@ test('polling asks the agent once for exact missing recent audio in the active c
   } finally { dom.window.close(); }
 });
 
+test('playable and downloadable voice notes are queued visually in both directions without selecting them', async () => {
+  const { dom, w, calls } = await mount([{ waId: 'AUDIO000001', fromMe: false, audio: true, audioStatus: 'missing' }]);
+  try {
+    const messages = w.document.querySelector('#messages');
+    messages.innerHTML = '<div>Ayer</div>' +
+      '<div role="row" data-id="false_123@lid_AUDIO000001"><span data-icon="ptt-play"></span>0:30<span data-testid="msg-meta">09:40</span></div>' +
+      '<div role="row" data-id="true_123@lid_AUDIO000002"><span data-icon="ptt-download"></span>0:12<span data-testid="msg-meta">10:21</span></div>' +
+      '<div role="row" data-id="false_123@lid_FILE0000001"><span data-icon="download"></span><span data-testid="msg-meta">10:22</span></div>';
+    w.fixturePoll(); await pause();
+    const recovery = calls.find(call => call.action === 'RECOVER_AUDIO');
+    assert.ok(recovery);
+    assert.deepEqual(Array.from(recovery.messages, row => row.id).sort(), ['AUDIO000001', 'AUDIO000002']);
+    for (const id of ['AUDIO000001', 'AUDIO000002']) {
+      const mark = w.document.querySelector('.asisto-message-control[data-asisto-message-id="' + id + '"] input');
+      assert.equal(mark.checked, false);
+      assert.equal(mark.indeterminate, true);
+      assert.match(mark.title, /pendiente de recuperar/);
+    }
+    assert.equal(w.document.querySelector('.asisto-message-toolbar'), null);
+  } finally { dom.window.close(); }
+});
+
 test('group audio recovery requires the exact incoming participant when WhatsApp exposes it', async () => {
   const { dom, w, calls } = await mount();
   try {

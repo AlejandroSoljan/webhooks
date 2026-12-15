@@ -32,7 +32,8 @@
     return +new Date(year, Number(match[4]) - 1, Number(match[3]), Number(match[1]), Number(match[2]));
   }
   const messageText = node => [...node.querySelectorAll('.selectable-text')].filter(element => !element.parentElement?.closest('.selectable-text')).map(element => element.innerText || element.textContent || '').join('\n').trim();
-  const isAudio = node => !!node.querySelector('[aria-label*="mensaje de voz" i], audio, [data-icon*="audio"], [data-testid*="audio"], [data-icon="ptt-status"]');
+  const AUDIO_SELECTOR = 'audio, [data-icon*="audio" i], [data-icon^="ptt-" i], [data-testid*="audio" i], [data-testid^="ptt-" i], [data-testid*="voice-message" i], [data-testid*="voice-note" i], [aria-label*="mensaje de voz" i], [aria-label*="nota de voz" i], [aria-label*="voice message" i], [aria-label*="voice note" i]';
+  const isAudio = node => node.matches(AUDIO_SELECTOR) || !!node.querySelector(AUDIO_SELECTOR);
   const audioSeconds = node => {
     if (!isAudio(node)) return 0;
     const values = (node.textContent || '').match(/\b\d{1,2}:\d{2}\b/g) || [];
@@ -90,7 +91,7 @@
   const messageKeyNode = node => node.matches(whatsappMessageKey) ? node : node.querySelector(whatsappMessageKey);
   function messageNodes() {
     const seenNodes = new Set(), seenIds = new Set(), usedRows = new Set(), result = [];
-    const candidates = [...document.querySelectorAll('#main .message-in, #main .message-out, #main [data-testid="msg-container"], #main [data-id^="true_"], #main [data-id^="false_"], #main [data-pre-plain-text], #main [role="row"]')].filter(node => !node.closest('[data-asisto-owned]') && (!node.matches('[role="row"]') || node.querySelector('[data-pre-plain-text], audio, [data-icon*="audio"], [data-testid*="audio"], [data-icon="ptt-status"]')));
+    const candidates = [...document.querySelectorAll('#main .message-in, #main .message-out, #main [data-testid="msg-container"], #main [data-id^="true_"], #main [data-id^="false_"], #main [data-pre-plain-text], #main [role="row"]')].filter(node => !node.closest('[data-asisto-owned]') && (!node.matches('[role="row"]') || node.querySelector('[data-pre-plain-text], ' + AUDIO_SELECTOR)));
     for (const candidate of candidates) {
       const message = candidate.closest('.message-in, .message-out') || (candidate.matches('.message-in, .message-out') ? candidate : null);
       const node = candidate.closest('[data-id^="true_"], [data-id^="false_"]') || candidate.closest('[role="row"]') || message || candidate;
@@ -108,7 +109,7 @@
       }
       if (!id && node.dataset.asistoJid === currentJid && node.dataset.asistoMessageId?.startsWith('asisto-local-')) id = node.dataset.asistoMessageId;
       if (!id) {
-        const media = !!node.querySelector('audio, [data-icon*="audio"], [data-testid*="audio"], [data-icon="ptt-status"], video, img');
+        const media = isAudio(node) || !!node.querySelector('video, img');
         const clocks = node.textContent?.match(/\b\d{1,2}:\d{2}\b/g) || [];
         // A transcription can arrive after the checkbox is selected. Keep the
         // identity of media tied to its clock/duration, not its changing text.
@@ -141,14 +142,17 @@
       if (main && holder.parentElement !== main) main.append(holder);
       const rowAssignments = row?.assignments || [];
       const analysis = row && Object.hasOwn(row, 'analysis') ? row.analysis : row?.queued === true ? 'pending' : null;
-      const analyzing = !rowAssignments.length && ['pending', 'processing'].includes(analysis);
+      const audio = row?.audioStatus;
+      const needsAudio = !rowAssignments.length && (['pending', 'processing'].includes(audio) ||
+        ((!row || audio === 'missing') && !!audioRecoveryMessage(node, currentJid, Date.now())));
+      const analyzing = !rowAssignments.length && (needsAudio || ['pending', 'processing'].includes(analysis));
       // Checked means "selected for the next action". Existing assignments
       // use the indeterminate state so they never look selected forever.
       check.checked = selected.has(id);
       check.indeterminate = (rowAssignments.length > 0 && !check.checked) || (analyzing && !check.checked);
       check.classList.toggle('assigned', rowAssignments.length > 0);
       check.classList.toggle('analyzing', analyzing);
-      check.title = rowAssignments.length ? rowAssignments.map(assignment => `${statusLabel(assignment.status)} · ${assignment.subject || assignment.shortId}`).join('\n') : analyzing ? 'Asisto está analizando este mensaje' : analysis === 'failed' ? 'Asisto recibió el mensaje y el análisis quedó sin terminar' : 'Seleccionar este mensaje para una tarea';
+      check.title = rowAssignments.length ? rowAssignments.map(assignment => `${statusLabel(assignment.status)} · ${assignment.subject || assignment.shortId}`).join('\n') : needsAudio ? (audio === 'pending' || audio === 'processing' ? 'Audio recibido · pendiente de transcripción' : 'Nota de voz · pendiente de recuperar') : analyzing ? 'Asisto está analizando este mensaje' : analysis === 'failed' ? 'Asisto recibió el mensaje y el análisis quedó sin terminar' : 'Seleccionar este mensaje para una tarea';
       check.setAttribute('aria-label', check.title);
       check.onchange = event => { event.stopPropagation(); anchorId = id; if (check.checked) selected.set(id, snapshot(node, id)); else selected.delete(id); check.indeterminate = (rowAssignments.length > 0 && !check.checked) || (analyzing && !check.checked); renderToolbar(); };
       check.onclick = event => { event.stopPropagation(); };
@@ -246,33 +250,38 @@
     })().finally(() => { if (tasksInFlight === request) tasksInFlight = null; });
     tasksInFlight = request; return request.promise;
   }
+  function audioRecoveryMessage(node, jid, now) {
+    if (!node.isConnected || node.dataset.asistoJid !== jid || !isAudio(node)) return null;
+    // A checkbox can have an inferred or synthetic ID. Replay only a real
+    // WhatsApp key for this chat and preserve the source JID and direction.
+    const dataId = messageKeyNode(node)?.getAttribute('data-id') || '';
+    const key = /^(true|false)_(\d{1,20}@(lid|s\.whatsapp\.net|c\.us)|\d{1,20}(?:-\d{1,20})?@g\.us)_([A-Za-z0-9]{10,128})(?:_(\d{1,20}@(lid|s\.whatsapp\.net|c\.us)))?$/.exec(dataId);
+    if (!key) return null;
+    const sourceJid = key[2].replace('@c.us', '@s.whatsapp.net'), fromMe = key[1] === 'true', id = key[4];
+    const group = sourceJid.endsWith('@g.us'), participant = key[5]?.replace('@c.us', '@s.whatsapp.net');
+    if (group ? !fromMe && !participant : participant) return null;
+    if (!sameConversation(sourceJid, jid)) return null;
+    const pre = node.matches('[data-pre-plain-text]') ? node : node.querySelector('[data-pre-plain-text]');
+    // A duration rendered on its own is not a reliable message clock.
+    if (!Number.isFinite(messageAt(pre?.getAttribute('data-pre-plain-text'))) &&
+        !node.querySelector('[data-testid="msg-meta"]') &&
+        (node.textContent?.match(/\b\d{1,2}:\d{2}\b/g) || []).length < 2) return null;
+    const at = visibleMessageAt(node, pre);
+    if (!Number.isFinite(at) || at < now - 48 * 60 * 60 * 1000 || at > now + 5 * 60 * 1000) return null;
+    return { id, jid: sourceJid, fromMe, at: new Date(at).toISOString(), ...(participant ? { participant } : {}) };
+  }
   async function recoverVisibleAudio(jid, nodes, snapshot) {
     const now = Date.now();
     if (audioRecoveryBusy || now < audioRecoveryRetryAt || !nodes || snapshot.excluded ||
         !Array.isArray(snapshot.messages) || document.visibilityState === 'hidden') return;
-    const present = new Set(snapshot.messages.map(row => row.fromMe + ':' + row.waId));
+    const present = new Set(snapshot.messages.filter(row => row.audioStatus !== 'missing').map(row => row.fromMe + ':' + row.waId));
     const candidates = [];
     for (const [key, retryAt] of audioRecoveryAttempts) if (retryAt <= now) audioRecoveryAttempts.delete(key);
     for (const node of nodes) {
-      if (!node.isConnected || node.dataset.asistoJid !== jid || !isAudio(node)) continue;
-      // A checkbox can have an inferred or synthetic ID. Replay only a real
-      // WhatsApp key for this chat and preserve the source JID and direction.
-      const dataId = messageKeyNode(node)?.getAttribute('data-id') || '';
-      const key = /^(true|false)_(\d{1,20}@(lid|s\.whatsapp\.net|c\.us)|\d{1,20}(?:-\d{1,20})?@g\.us)_([A-Za-z0-9]{10,128})(?:_(\d{1,20}@(lid|s\.whatsapp\.net|c\.us)))?$/.exec(dataId);
-      if (!key) continue;
-      const sourceJid = key[2].replace('@c.us', '@s.whatsapp.net'), fromMe = key[1] === 'true', id = key[4];
-      const group = sourceJid.endsWith('@g.us'), participant = key[5]?.replace('@c.us', '@s.whatsapp.net');
-      if (group ? !fromMe && !participant : participant) continue;
-      if (!sameConversation(sourceJid, jid) || present.has(fromMe + ':' + id)) continue;
-      const pre = node.matches('[data-pre-plain-text]') ? node : node.querySelector('[data-pre-plain-text]');
-      // A duration rendered on its own is not a reliable message clock.
-      if (!Number.isFinite(messageAt(pre?.getAttribute('data-pre-plain-text'))) &&
-          !node.querySelector('[data-testid="msg-meta"]') &&
-          (node.textContent?.match(/\b\d{1,2}:\d{2}\b/g) || []).length < 2) continue;
-      const at = visibleMessageAt(node, pre);
-      if (!Number.isFinite(at) || at < now - 48 * 60 * 60 * 1000 || at > now + 5 * 60 * 1000) continue;
-      const attemptKey = sourceJid + ':' + fromMe + ':' + id;
-      if (!audioRecoveryAttempts.has(attemptKey)) candidates.push({ at, attemptKey, message: { id, jid: sourceJid, fromMe, at: new Date(at).toISOString(), ...(participant ? { participant } : {}) } });
+      const message = audioRecoveryMessage(node, jid, now);
+      if (!message || present.has(message.fromMe + ':' + message.id)) continue;
+      const attemptKey = message.jid + ':' + message.fromMe + ':' + message.id;
+      if (!audioRecoveryAttempts.has(attemptKey)) candidates.push({ at: Date.parse(message.at), attemptKey, message });
     }
     if (!candidates.length || jid !== currentJid) return;
     const batch = candidates.sort((left, right) => right.at - left.at).slice(0, 3);

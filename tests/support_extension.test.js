@@ -275,6 +275,19 @@ test('message analysis follows the live job instead of the ingestion flag',async
   assert.equal(finished.analysis,null);
 });
 
+test('audio overview distinguishes missing media, active transcription and saved text',async()=>{
+  const jid='123@lid';
+  const {id:messageId}=await service.ingest(scope,{id:'audio-metadata',jid,fromMe:false,at:new Date(),text:'',audio:{seconds:12}});
+  const status=async()=>{const result=await call('/messages?jid='+encodeURIComponent(jid));return result.data.messages[0].audioStatus;};
+  assert.equal(await status(),'missing');
+  await service.col('messages').updateOne({_id:messageId,...scope},{$set:{payload:vault.seal({text:'',raw:'fixture'},messageId)}});
+  assert.equal(await status(),'pending');
+  await service.col('local_transcriptions').insertOne({_id:messageId,...scope,jid,state:'processing'});
+  assert.equal(await status(),'processing');
+  await service.col('messages').updateOne({_id:messageId,...scope},{$set:{payload:vault.seal({text:'Revisar el sistema',raw:'fixture',transcribed:true},messageId)}});
+  assert.equal(await status(),'transcribed');
+});
+
 test('visible capture does not recreate a saved task when Baileys already stored the same message under a contact alias',async()=>{
  const canonical='123@lid',alias='5491234567890@s.whatsapp.net',at=new Date(Date.now()-20000),body='El cliente confirmó que ya quedó resuelto';
  await service.col('contacts').insertOne({_id:scopedId(scope,'contact',canonical),...scope,jid:canonical,name:'Cliente',aliases:[canonical,alias]});
