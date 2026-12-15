@@ -51,6 +51,11 @@ test('bare WhatsApp row IDs require a server-verified key and reject a prior cha
     const keys = { BARE00000001: 'false_123@lid_BARE00000001', BARE00000002: 'true_456@lid_BARE00000002',
       BARE00000003: 'false_789@lid_BARE00000003' };
     w.chrome.runtime.sendMessage = async message => {
+      if (message.action === 'INDEX') {
+        const result = await originalSend(message);
+        result.data.knownChats = [{ jid:'5491100000000@s.whatsapp.net', name:'Tercer contacto', count:1 }];
+        return result;
+      }
       if (message.action === 'MESSAGE_KEYS') return { data: { keys: message.ids.map(id => [id, keys[id]]),
         aliases: { '789@lid': ['789@lid','5491100000000@s.whatsapp.net'] } } };
       if (message.action === 'MESSAGES' && message.jid === '456@lid') {
@@ -81,8 +86,13 @@ test('bare WhatsApp row IDs require a server-verified key and reject a prior cha
     assert.ok(calls.some(call => call.action === 'MESSAGES' && call.jid === '456@lid'));
     const third = row.cloneNode(true);
     third.dataset.id = 'BARE00000003';
-    heading.dataset.jid = '5491100000000@s.whatsapp.net';
+    delete heading.dataset.jid;
     heading.querySelector('span').textContent = 'Tercer contacto';
+    const sidebar = w.document.createElement('div');
+    sidebar.id = 'pane-side';
+    sidebar.innerHTML = '<div aria-selected="true"><span dir="auto">Tercer contacto</span></div>';
+    w.document.body.append(sidebar);
+    w.fixturePoll();
     next.replaceWith(third);
     await pause(500);
     assert.equal(w.document.querySelector('.asisto-capture-notice'), null);

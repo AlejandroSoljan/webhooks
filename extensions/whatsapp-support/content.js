@@ -8,6 +8,7 @@
   const audioRecoveryAttempts = new Map();
   let audioRecoveryBusy = false, audioRecoveryRetryAt = 0;
   let chatIndex = AsistoMatch.indexContacts([]);
+  let knownContacts = AsistoMatch.indexContacts([]);
   const selfSource = 'asisto-whatsapp-self-v1';
   const bareMessageId = /^[A-Za-z0-9]{10,128}$/;
   let keySnapshot, pendingKeys;
@@ -413,7 +414,10 @@
     const jid = actualIds[0] || evidence[0] || '';
     if (!jid || evidence.some(id => !sameAddress(jid, id)) || actualIds.some(id => !sameAddress(jid, id))) return { jid: '', name };
     const named = [...addressBook.values()].filter(contact => normalizeName(contact.name) === normalizeName(name));
-    if (named.length && !named.some(contact => contact.aliases.some(id => sameAddress(jid, id)))) return { jid: '', name };
+    const known = AsistoMatch.matchContact(knownContacts, { name });
+    const verifiedSelection = rows.length > 0 && selected.some(row => normalizeName(row.name) === normalizeName(name)) &&
+      !!known && sameAddress(jid, known.jid);
+    if (named.length && !named.some(contact => contact.aliases.some(id => sameAddress(jid, id))) && !verifiedSelection) return { jid: '', name };
     // WhatsApp can mount the new title and the former keyed messages in
     // separate renders. A matching old JID is not evidence for a new header.
     const sameName = lastConfirmed && normalizeName(lastConfirmed.name) === normalizeName(name);
@@ -427,7 +431,7 @@
     });
     const matchingPhone = sameAddress(jid, normalizeJid(/^[+\d\s().-]{7,}$/.test(name) ? name.replace(/\D/g, '') + '@s.whatsapp.net' : ''));
     const namedMatch = named.length === 1 && named[0].aliases.some(id => sameAddress(jid, id));
-    if (!evidence.length && !repeat && !matchingSender && !matchingPhone && !namedMatch) return { jid: '', name };
+    if (!evidence.length && !repeat && !matchingSender && !matchingPhone && !namedMatch && !verifiedSelection) return { jid: '', name };
     return { jid, name };
   }
   function contextMatches(expected = { jid: currentJid, owner, contextEpoch }) {
@@ -509,6 +513,7 @@
         owner = nextOwner;
         confirmedOwnJid = nextOwnJid;
         chatIndex = AsistoMatch.indexContacts(owner ? result?.data?.chats || [] : []);
+        knownContacts = AsistoMatch.indexContacts(owner ? result?.data?.knownChats || [] : []);
       } catch { if (!chrome.runtime?.id) stopped = true; }
       update();
     })().finally(() => { indexInFlight = null; });
