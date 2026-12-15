@@ -17,14 +17,20 @@
     const prefs = whatsappModule('WAWebUserPrefsMeUser');
     const conn = whatsappModule('WAWebConnModel')?.Conn;
     const socket = whatsappModule('WAWebSocketModel')?.Socket;
-    if (socket?.state && !['CONNECTED', 'SYNCING'].includes(socket.state)) return '';
+    const state = socket?.get?.('state') ?? socket?.state;
+    if (typeof state === 'string' && /^(?:UNPAIRED(?:_IDLE)?|CONFLICT|DISCONNECTED|OFFLINE|OPENING|PAIRING|TIMEOUT)$/i.test(state)) return '';
+    const connected = typeof state === 'string' && /^(?:CONNECTED|SYNCING)$/i.test(state);
+    if (!connected && !document.querySelector('#pane-side [role="row"], #main header')) return '';
     const lines = new Set();
     for (const read of [
       () => prefs?.getMaybeMePnUser?.(),
       () => prefs?.getMePnUser?.(),
+      () => prefs?.getMaybeMeDevicePn?.(),
       () => prefs?.getMaybeMeUser?.(),
-      () => conn?.wid,
-      () => window.Store?.Conn?.wid,
+      () => prefs?.getMeUser?.(),
+      () => connected ? conn?.wid : null,
+      () => connected ? conn?.get?.('wid') : null,
+      () => connected ? window.Store?.Conn?.wid : null,
     ]) {
       try { const line = ownPhone(read()); if (line) lines.add(line); }
       catch { /* A self module can be unavailable while the web session is loading. */ }

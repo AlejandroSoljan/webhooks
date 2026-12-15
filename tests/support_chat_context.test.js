@@ -99,7 +99,8 @@ test('WhatsApp MAIN-world bridge reports only a live self phone and rejects conf
   const source = 'asisto-whatsapp-self-v1', nonce = 'a'.repeat(36), replies = [];
   let current = { user:'5491111111111', server:'c.us' };
   const getCandidate = () => current;
-  window.require = name => name === 'WAWebUserPrefsMeUser' ? { getMaybeMePnUser:getCandidate } : null;
+  window.require = name => ({ WAWebUserPrefsMeUser: { getMaybeMePnUser:getCandidate },
+    WAWebSocketModel: { Socket: { state:'CONNECTED' } } })[name];
   window.postMessage = message => { if (message.source === source) replies.push(message); };
   window.Store = {};
   window.eval(readFileSync(require.resolve('../extensions/whatsapp-support/contacts-main.js'), 'utf8'));

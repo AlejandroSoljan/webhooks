@@ -161,14 +161,14 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/comportamiento-ui.js` | [endpoint.js:8916](../../endpoint.js#L8916) | `, (_req, res) => {` |
 | GET | `/comportamiento` | [endpoint.js:9250](../../endpoint.js#L9250) | `, async (req, res) => {` |
 | GET | `/comportamiento` | [src/web/web_admin.routes.js:360](../../src/web/web_admin.routes.js#L360) | `, async (req, res) => {` |
-| GET | `/contact-control` | [src/support/extension.js:216](../../src/support/extension.js#L216) | `, route(async (req, s, scope) => {` |
+| GET | `/contact-control` | [src/support/extension.js:255](../../src/support/extension.js#L255) | `, route(async (req, s, scope) => {` |
 | GET | `/customer-app/:tenant/` | [customer_queue.js:114](../../customer_queue.js#L114) | ` + mode, wrap(async (req, res) => {` |
 | GET | `/customer-app/:tenant` | [customer_app_web.js:141](../../customer_app_web.js#L141) | `, (req, res) => { const t = tenant(req.params.tenant); if (!t) return res.status(400).send("Dominio inválido")` |
 | GET | `/customer-app/MCN/account` | [mecan_accounts.js:47](../../mecan_accounts.js#L47) | `,(req,res)=>{if(req.hostname!=='asistobot.com.ar')return res.redirect(origin+'/customer-app/MCN/account');res.` |
 | GET | `/customer-app/download/android` | [customer_app_web.js:140](../../customer_app_web.js#L140) | `, (_req, res) => res.download(require('path').join(__dirname, 'Asisto-1.1.7.apk'), 'Asisto-1.1.7.apk'));` |
 | GET | `/drafts/:id/evidence` | [src/support/routes.js:63](../../src/support/routes.js#L63) | `, route((req, s, scope) => s.evidence(scope, req.params.id)));` |
 | GET | `/drafts/:id/mail` | [src/support/extension.js:92](../../src/support/extension.js#L92) | `, route(async (req,s,scope) => { const row = await rowFor(req,s,scope); return mailFactory(s).history(scope,ro` |
-| GET | `/drafts/:id` | [src/support/extension.js:244](../../src/support/extension.js#L244) | `, route(async (req, s, scope) => {` |
+| GET | `/drafts/:id` | [src/support/extension.js:283](../../src/support/extension.js#L283) | `, route(async (req, s, scope) => {` |
 | GET | `/drafts` | [src/support/extension.js:129](../../src/support/extension.js#L129) | `, route(async (req, s, scope) => {` |
 | GET | `/drafts` | [src/support/routes.js:62](../../src/support/routes.js#L62) | `, route((req, s, scope) => s.listDrafts(scope, req.query.before, req.query.view &#124;&#124; 'tasks')));` |
 | GET | `/favicon.ico` | [endpoint.js:159](../../endpoint.js#L159) | `, (_req, res) => res.set("Cache-Control", "no-cache").sendFile(path.join(__dirname, "static", "favicon-asisto.` |
@@ -178,18 +178,18 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/horarios` | [endpoint.js:8531](../../endpoint.js#L8531) | `, async (req, res) => {` |
 | GET | `/horarios` | [src/web/web_admin.routes.js:233](../../src/web/web_admin.routes.js#L233) | `, async (req, res) => {` |
 | GET | `/hubspot/companies/:id/tickets` | [src/support/routes.js:91](../../src/support/routes.js#L91) | `, route(async (req, s, scope) => (await client(s, scope)).companyTickets(req.params.id)));` |
-| GET | `/hubspot/company-contacts` | [src/support/extension.js:414](../../src/support/extension.js#L414) | `, route(async (req, s, scope) => {` |
-| GET | `/hubspot/company` | [src/support/extension.js:420](../../src/support/extension.js#L420) | `, route(async (req, s, scope) => {` |
-| GET | `/hubspot/mail-contacts` | [src/support/extension.js:393](../../src/support/extension.js#L393) | `, route(async (req, s, scope) => {` |
+| GET | `/hubspot/company-contacts` | [src/support/extension.js:453](../../src/support/extension.js#L453) | `, route(async (req, s, scope) => {` |
+| GET | `/hubspot/company` | [src/support/extension.js:459](../../src/support/extension.js#L459) | `, route(async (req, s, scope) => {` |
+| GET | `/hubspot/mail-contacts` | [src/support/extension.js:432](../../src/support/extension.js#L432) | `, route(async (req, s, scope) => {` |
 | GET | `/hubspot/metadata` | [src/support/routes.js:90](../../src/support/routes.js#L90) | `, route(async (req, s, scope) => (await client(s, scope)).metadata()));` |
-| GET | `/hubspot/search` | [src/support/extension.js:409](../../src/support/extension.js#L409) | `, route(async (req, s, scope) => {` |
-| GET | `/hubspot` | [src/support/extension.js:382](../../src/support/extension.js#L382) | `, route(async (req, s, scope) => {` |
+| GET | `/hubspot/search` | [src/support/extension.js:448](../../src/support/extension.js#L448) | `, route(async (req, s, scope) => {` |
+| GET | `/hubspot` | [src/support/extension.js:421](../../src/support/extension.js#L421) | `, route(async (req, s, scope) => {` |
 | GET | `/index` | [src/support/extension.js:108](../../src/support/extension.js#L108) | `, route(async (req, s, scope) => {` |
 | GET | `/jobs` | [src/support/routes.js:76](../../src/support/routes.js#L76) | `, route((req, s, scope) => s.col('jobs').find(scope, { projection: { claim: 0 } }).sort({ createdAt: -1 }).lim` |
 | GET | `/login` | [auth_ui.js:3399](../../auth_ui.js#L3399) | `, (req, res) => {` |
 | GET | `/mail/settings` | [src/support/extension.js:89](../../src/support/extension.js#L89) | `, route(async (req,s,scope) => mailFactory(s).view(scope)));` |
 | GET | `/memory` | [src/support/routes.js:79](../../src/support/routes.js#L79) | `, route((req, s, scope) => s.col('memory').find(scope).limit(500).toArray()));` |
-| GET | `/messages` | [src/support/extension.js:138](../../src/support/extension.js#L138) | `, route(async (req, s, scope) => {` |
+| GET | `/messages` | [src/support/extension.js:177](../../src/support/extension.js#L177) | `, route(async (req, s, scope) => {` |
 | GET | `/novedades` | [endpoint.js:1896](../../endpoint.js#L1896) | `, (_req, res) => {` |
 | GET | `/productos` | [endpoint.js:7967](../../endpoint.js#L7967) | `, async (req, res) => {` |
 | GET | `/productos` | [src/web/web_admin.routes.js:174](../../src/web/web_admin.routes.js#L174) | `, async (req, res) => {` |
@@ -333,33 +333,34 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | POST | `/api/wweb/release` | [auth_ui.js:5849](../../auth_ui.js#L5849) | `, requireAuth, requireWwebAccess, async (req, res) => {` |
 | POST | `/api/wweb/release` | [endpoint.js:1795](../../endpoint.js#L1795) | `, async (req, res) => {` |
 | POST | `/approve` | [src/support/devices.js:89](../../src/support/devices.js#L89) | `, route(async (req, s) => {` |
-| POST | `/contact-control` | [src/support/extension.js:228](../../src/support/extension.js#L228) | `, route(async (req, s, scope) => {` |
+| POST | `/contact-control` | [src/support/extension.js:267](../../src/support/extension.js#L267) | `, route(async (req, s, scope) => {` |
 | POST | `/contact` | [auth_ui.js:3411](../../auth_ui.js#L3411) | `, async (req, res) => {` |
-| POST | `/contact` | [src/support/extension.js:242](../../src/support/extension.js#L242) | `, route(() => ({ saved: false })));` |
+| POST | `/contact` | [src/support/extension.js:281](../../src/support/extension.js#L281) | `, route(() => ({ saved: false })));` |
 | POST | `/contacts` | [src/support/devices.js:173](../../src/support/devices.js#L173) | `, route(async (req, s) => {` |
-| POST | `/contacts` | [src/support/extension.js:243](../../src/support/extension.js#L243) | `, route(() => ({ saved: 0 })));` |
+| POST | `/contacts` | [src/support/extension.js:282](../../src/support/extension.js#L282) | `, route(() => ({ saved: 0 })));` |
 | POST | `/control/release` | [app_asisto_ws.js:775](../../app_asisto_ws.js#L775) | `, requireStatusToken, async (req, res) => {` |
 | POST | `/drafts/:id/acknowledge-source` | [src/support/routes.js:66](../../src/support/routes.js#L66) | `, route(async (req, s, scope) => {` |
 | POST | `/drafts/:id/approve` | [src/support/routes.js:65](../../src/support/routes.js#L65) | `, route((req, s, scope) => s.editDraft(scope, req.params.id, req.body.revision, {}, true)));` |
-| POST | `/drafts/:id/discard-changes` | [src/support/extension.js:369](../../src/support/extension.js#L369) | `, route(async (req, s, scope) => {` |
-| POST | `/drafts/:id/dismiss` | [src/support/extension.js:361](../../src/support/extension.js#L361) | `, route(async (req, s, scope) => {` |
+| POST | `/drafts/:id/discard-changes` | [src/support/extension.js:408](../../src/support/extension.js#L408) | `, route(async (req, s, scope) => {` |
+| POST | `/drafts/:id/dismiss` | [src/support/extension.js:400](../../src/support/extension.js#L400) | `, route(async (req, s, scope) => {` |
 | POST | `/drafts/:id/mail` | [src/support/extension.js:93](../../src/support/extension.js#L93) | `, route(async (req,s,scope) => { const row = await rowFor(req,s,scope); return mailFactory(s).send(scope,row,r` |
-| POST | `/drafts/:id/manual-authorize` | [src/support/extension.js:338](../../src/support/extension.js#L338) | `, route(async (req, s, scope) => {` |
-| POST | `/drafts/:id/manual-complete` | [src/support/extension.js:348](../../src/support/extension.js#L348) | `, route(async (req, s, scope) => {` |
-| POST | `/drafts/:id/publish` | [src/support/extension.js:436](../../src/support/extension.js#L436) | `, route(async (req, s, scope) => {` |
-| POST | `/drafts/:id/queue` | [src/support/extension.js:326](../../src/support/extension.js#L326) | `, route(async (req, s, scope) => {` |
-| POST | `/drafts/:id/reconcile` | [src/support/extension.js:305](../../src/support/extension.js#L305) | `, route(async (req, s, scope) => {` |
-| POST | `/drafts/:id/resolve-followup` | [src/support/extension.js:293](../../src/support/extension.js#L293) | `, route(resolveFollowup));` |
-| POST | `/drafts/:id/save` | [src/support/extension.js:294](../../src/support/extension.js#L294) | `, route(async (req, s, scope) => {` |
+| POST | `/drafts/:id/manual-authorize` | [src/support/extension.js:377](../../src/support/extension.js#L377) | `, route(async (req, s, scope) => {` |
+| POST | `/drafts/:id/manual-complete` | [src/support/extension.js:387](../../src/support/extension.js#L387) | `, route(async (req, s, scope) => {` |
+| POST | `/drafts/:id/publish` | [src/support/extension.js:475](../../src/support/extension.js#L475) | `, route(async (req, s, scope) => {` |
+| POST | `/drafts/:id/queue` | [src/support/extension.js:365](../../src/support/extension.js#L365) | `, route(async (req, s, scope) => {` |
+| POST | `/drafts/:id/reconcile` | [src/support/extension.js:344](../../src/support/extension.js#L344) | `, route(async (req, s, scope) => {` |
+| POST | `/drafts/:id/resolve-followup` | [src/support/extension.js:332](../../src/support/extension.js#L332) | `, route(resolveFollowup));` |
+| POST | `/drafts/:id/save` | [src/support/extension.js:333](../../src/support/extension.js#L333) | `, route(async (req, s, scope) => {` |
 | POST | `/heartbeat` | [src/support/devices.js:108](../../src/support/devices.js#L108) | `, route(async (req, s) => {` |
 | POST | `/history` | [src/support/routes.js:60](../../src/support/routes.js#L60) | `, route((req, s, scope) => s.history(scope, req.body.from, req.body.to)));` |
-| POST | `/hubspot/connect` | [src/support/extension.js:390](../../src/support/extension.js#L390) | `, route(async (req, s, scope) => {` |
+| POST | `/hubspot/connect` | [src/support/extension.js:429](../../src/support/extension.js#L429) | `, route(async (req, s, scope) => {` |
 | POST | `/login` | [auth_ui.js:3525](../../auth_ui.js#L3525) | `, async (req, res) => {` |
 | POST | `/logout` | [auth_ui.js:3609](../../auth_ui.js#L3609) | `, (req, res) => {` |
 | POST | `/mail/settings` | [src/support/extension.js:90](../../src/support/extension.js#L90) | `, route(async (req,s,scope) => mailFactory(s).save(scope,req.body)));` |
 | POST | `/mail/verify` | [src/support/extension.js:91](../../src/support/extension.js#L91) | `, route(async (req,s,scope) => mailFactory(s).verify(scope)));` |
-| POST | `/messages/assign` | [src/support/extension.js:215](../../src/support/extension.js#L215) | `, route((req, s, scope) => s.assignMessages(scope, req.body, { requireObservedSource: true })));` |
-| POST | `/messages/visible` | [src/support/extension.js:187](../../src/support/extension.js#L187) | `, route(async (req, s, scope) => {` |
+| POST | `/messages/assign` | [src/support/extension.js:254](../../src/support/extension.js#L254) | `, route((req, s, scope) => s.assignMessages(scope, req.body, { requireObservedSource: true })));` |
+| POST | `/messages/keys` | [src/support/extension.js:138](../../src/support/extension.js#L138) | `, route(async (req, s, scope) => {` |
+| POST | `/messages/visible` | [src/support/extension.js:226](../../src/support/extension.js#L226) | `, route(async (req, s, scope) => {` |
 | POST | `/messages` | [src/support/devices.js:153](../../src/support/devices.js#L153) | `, route(async (req, s) => {` |
 | POST | `/poll` | [src/support/devices.js:79](../../src/support/devices.js#L79) | `, route(async (req, s) => {` |
 | POST | `/revoke` | [src/support/devices.js:101](../../src/support/devices.js#L101) | `, route(async (req, s) => {` |

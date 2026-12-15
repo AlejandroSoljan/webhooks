@@ -6,7 +6,7 @@ const exactJid = /^(?:\d{1,20}@(s\.whatsapp\.net|lid)|\d{1,20}(?:-\d{1,20})?@g\.
 const exactOwnPhone = /^\d{7,15}@s\.whatsapp\.net$/;
 const chatActions = new Set(['DRAFTS','MESSAGES','CAPTURE_VISIBLE','RECOVER_AUDIO','ASSIGN_MESSAGES','TASKS_UPDATED',
   'DETAIL','RESOLVE_FOLLOWUP','SAVE','RECONCILE','QUEUE','MANUAL_HUBSPOT','DISMISS','DISCARD_CHANGES','MAIL_HISTORY','MAIL_SEND','PUBLISH']);
-const ownLineActions = new Set(['INDEX','PANEL_INDEX','CONTACT_CONTROL','SET_CONTACT_CONTROL','COMPANY_PROFILE',
+const ownLineActions = new Set(['INDEX','PANEL_INDEX','MESSAGE_KEYS','CONTACT_CONTROL','SET_CONTACT_CONTROL','COMPANY_PROFILE',
   'COMPANY_CONTACTS','MAIL_CONTACTS','HUBSPOT_SEARCH']);
 function confirmedOwnLine(response) {
   if (typeof response?.ownJid !== 'string' || !exactOwnPhone.test(response.ownJid)) throw Error('whatsapp_chat_line_unverified');
@@ -94,7 +94,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return true;
   }
   if (message.action === 'RECOVER_AUDIO' && !fromWhatsApp) return false;
-  if (fromWhatsApp && !['INDEX', 'MESSAGES', 'ASSIGN_MESSAGES', 'CAPTURE_VISIBLE', 'RECOVER_AUDIO', 'ACTIVE_CONTEXT'].includes(message.action)) return false;
+  if (fromWhatsApp && !['INDEX', 'MESSAGE_KEYS', 'MESSAGES', 'ASSIGN_MESSAGES', 'CAPTURE_VISIBLE', 'RECOVER_AUDIO', 'ACTIVE_CONTEXT'].includes(message.action)) return false;
   (async () => {
     const { session, token } = await authenticatedSession();
     const tabId = fromWhatsApp ? sender.tab.id : message.tabId;
@@ -103,6 +103,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (chatActions.has(message.action) || (message.action === 'COMPANY_PROFILE' && message.jid)) ownJid = await verifyChatContext(tabId, message);
     else if (ownLineActions.has(message.action)) ownJid = await verifyOwnLine(tabId);
     const api = (path, body, grant) => request(path, token, body, grant, ownJid);
+    if (message.action === 'MESSAGE_KEYS' && fromWhatsApp) {
+      if (!Array.isArray(message.ids) || !message.ids.length || message.ids.length > 120 ||
+          message.ids.some(id => typeof id !== 'string' || !/^[A-Za-z0-9]{10,128}$/.test(id))) throw Error('invalid_message_ids');
+      return api('/messages/keys', { ids: message.ids }, session.csrf);
+    }
     if (message.action === 'PANEL_INDEX' && fromPanel) {
       const index = await api('/index');
       return { session: { ...session, csrf: undefined }, index: { ...index, owner: session.tenantId + ':' + session.userId } };

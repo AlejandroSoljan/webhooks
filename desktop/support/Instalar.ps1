@@ -101,7 +101,7 @@ if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Extension')) {
   Write-Host 'Tambien quedo el acceso directo Extension Asisto en el Escritorio.'
 }
 if ($pairing.state -eq 'pending') {
-  $authorizationUrl = "https://asistobot.com.ar/ui/support?device=$($pairing.code)"
+  $authorizationUrl = "https://asistobot.com.ar/admin/wweb?device=$($pairing.code)"
   $authorizationFile = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Autorizar Asisto.txt'
   @(
     'ASISTO - AUTORIZAR ESTA PC'

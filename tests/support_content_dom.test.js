@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 const source = fs.readFileSync(require.resolve('../extensions/whatsapp-support/content.js'), 'utf8');
 const matcher = fs.readFileSync(require.resolve('../extensions/whatsapp-support/matcher.js'), 'utf8');
+const bridge = fs.readFileSync(require.resolve('../extensions/whatsapp-support/contacts-main.js'), 'utf8');
 const pause = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 async function mount(serverMessages = []) {
   const dom = new JSDOM(`<div id="main"><header data-jid="123@lid"><span dir="auto">Tecnoaplicaciones Magali</span></header><div data-id="unrelated"></div><section id="messages">
@@ -40,6 +41,62 @@ test('replacing WhatsApp main keeps selection controls usable without pending ta
     assert.equal(bar.querySelector('select').value, 'new');
     bar.querySelector('.primary').click(); await pause();
     assert.equal(calls.find(call => call.action === 'ASSIGN_MESSAGES').destination, 'new');
+  } finally { dom.window.close(); }
+});
+
+test('bare WhatsApp row IDs require a server-verified key and reject a prior chat during a switch', async () => {
+  const { dom, w, calls } = await mount();
+  try {
+    const originalSend = w.chrome.runtime.sendMessage;
+    const keys = { BARE00000001: 'false_123@lid_BARE00000001', BARE00000002: 'true_456@lid_BARE00000002' };
+    w.chrome.runtime.sendMessage = async message => message.action === 'MESSAGE_KEYS'
+      ? { data: { keys: message.ids.map(id => [id, keys[id]]) } } : originalSend(message);
+    const section = w.document.querySelector('#messages');
+    const row = w.document.createElement('div');
+    row.dataset.id = 'BARE00000001';
+    row.innerHTML = '<div data-pre-plain-text="[15:33, 14/9/2026] Tecnoaplicaciones Magali: "><span class="selectable-text">Revisar sistema</span></div>';
+    section.replaceChildren(row);
+    await pause(500);
+    assert.equal(w.document.querySelectorAll('.asisto-message-control input').length, 1);
+    const heading = w.document.querySelector('#main header');
+    heading.dataset.jid = '456@lid';
+    heading.querySelector('span').textContent = 'Segundo contacto';
+    await pause(500);
+    assert.equal(w.document.querySelectorAll('.asisto-message-control input').length, 0);
+    assert.equal(calls.some(call => call.action === 'MESSAGES' && call.jid === '456@lid'), false);
+    const next = row.cloneNode(true);
+    next.dataset.id = 'BARE00000002';
+    row.replaceWith(next);
+    await pause(500);
+    assert.equal(w.document.querySelectorAll('.asisto-message-control input').length, 1);
+    assert.ok(calls.some(call => call.action === 'MESSAGES' && call.jid === '456@lid'));
+  } finally { dom.window.close(); }
+});
+
+test('the WhatsApp bridge accepts the live device number and rejects conflicting self numbers', async () => {
+  const dom = new JSDOM('', { url: 'https://web.whatsapp.com/', runScripts: 'outside-only' });
+  const w = dom.window, replies = [];
+  try {
+    const pn = '5491111111111';
+    const prefs = { getMaybeMeDevicePn: () => ({ _serialized: `${pn}:4@c.us` }) };
+    const socket = { state: 'CONNECTED' };
+    w.require = name => ({ WAWebUserPrefsMeUser: prefs, WAWebSocketModel: { Socket: socket } })[name];
+    w.postMessage = data => { if (data.nonce) replies.push(data.ownJid); };
+    w.eval(bridge);
+    const request = () => w.dispatchEvent(new w.MessageEvent('message', { source: w, origin: w.location.origin,
+      data: { source: 'asisto-whatsapp-self-v1', request: true, nonce: '12345678-1234-1234-1234-123456789abc' } }));
+    request();
+    prefs.getMeUser = () => '5492222222222@c.us';
+    request();
+    delete prefs.getMeUser;
+    socket.state = { observedByWhatsApp: true };
+    request();
+    w.document.body.innerHTML = '<div id="pane-side"><div role="row"></div></div>';
+    request();
+    socket.state = 'UNPAIRED';
+    request();
+    assert.deepEqual(replies, [`${pn}@s.whatsapp.net`, '', '', `${pn}@s.whatsapp.net`, '']);
+    await pause(0);
   } finally { dom.window.close(); }
 });
 

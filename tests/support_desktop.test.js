@@ -84,13 +84,16 @@ test('a previously approved desktop automatically starts Baileys, sends QR/messa
   try {
     await run({ profile, store: { read: key => data.get(key), write: (key, value) => data.set(key, value) }, sleep: () => new Promise(resolve => setTimeout(resolve, 20)),
       loadBaileys: async () => ({ initAuthCreds: () => ({}), BufferJSON: {}, normalizeMessageContent: value => value,
-        default() {
+        fetchLatestWaWebVersion: async () => ({ version: [2, 3000, 1059144428], isLatest: true }),
+        default({ version }) {
+          assert.deepEqual(version, [2, 3000, 1059144428]);
           connections++; const ev = new EventEmitter();
           setImmediate(() => {
             ev.emit('connection.update', { qr: 'fixture-qr' });
             ev.emit('contacts.upsert', [{ id: '123@s.whatsapp.net', lid: '123@lid', name: 'Nombre de agenda' }]);
             ev.emit('contacts.update', [{ id: '123@s.whatsapp.net', notify: 'Nombre del perfil' }]);
             const messages = Array.from({ length: 60 }, (_, i) => ({ key: { id: 'fixture-message-' + i, remoteJid: '123@s.whatsapp.net', fromMe: i === 0 }, pushName: i === 0 ? 'Nombre propio' : 'Nombre del perfil', messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: 'Manager no imprime' } }));
+            messages[1].message = { imageMessage: { caption: 'Revisar el error de la imagen' } };
             messages.splice(25, 0, { ...messages[25], key: { ...messages[25].key, id: 'invalid-date' }, messageTimestamp: undefined });
             ev.emit('messages.upsert', { messages });
           });
@@ -109,6 +112,7 @@ test('a previously approved desktop automatically starts Baileys, sends QR/messa
     assert.equal(calls.find(call => call.route === 'messages').body.messages[0].text, 'Manager no imprime');
     assert.ok(calls.some(call => call.route === 'contacts' && call.body.contacts.some(contact => contact.jid === '123@lid' && contact.name === 'Nombre de agenda')));
     const uploads = calls.filter(call => call.route === 'messages');
+    assert.ok(uploads.some(call => call.body.messages.some(message => message.id === 'fixture-message-1' && message.text === 'Revisar el error de la imagen')));
     assert.ok(uploads.every(call => call.body.messages.every(message => message.name === 'Nombre de agenda')));
     assert.equal(uploads.slice(1).reduce((n, call) => n + call.body.messages.length, 0), 60);
     assert.ok(uploads.every(call => call.body.messages.every(message => message.id !== 'invalid-date')));

@@ -1,9 +1,15 @@
 <!-- Asisto | Version: 5.00.364 | Fecha: 2026-12-14 -->
 # Tickets desde WhatsApp: agente personal en cada PC
 
+El agente de Windows consulta la versión vigente de WhatsApp Web antes de abrir una conexión y la conserva durante una hora. Una respuesta 405 adelanta la próxima consulta. Si falla la consulta, usa la última versión obtenida en el proceso o el valor incluido en Baileys. El registro local conserva el código numérico de cierre de WhatsApp. Una instalación nueva abre el panel de sesiones con el código de autorización de esa PC.
+
 ## Identidad de la línea y del chat
 
-Para operar tareas, la extensión confirma el número propio de WhatsApp Web contra la línea configurada en Asisto. El panel conserva la identidad de la pestaña, del usuario y del chat activo. Si WhatsApp cambia el encabezado antes de actualizar los mensajes, el panel espera una identidad coherente antes de habilitar la lectura o la edición.
+Para operar tareas, la extensión confirma el número propio de WhatsApp Web contra la línea configurada en Asisto. Si el estado de conexión tiene un formato desconocido, exige que la interfaz de chats esté montada y que el modelo activo de usuario identifique el número propio. Rechaza estados de desconexión reconocidos y fuentes que devuelven números distintos. El panel conserva la identidad de la pestaña, del usuario y del chat activo. Si WhatsApp cambia el encabezado antes de actualizar los mensajes, el panel espera una identidad coherente antes de habilitar la lectura o la edición.
+
+Si WhatsApp Web muestra solo el ID corto en el DOM, `/api/support/extension/messages/keys` verifica el ID en las recepciones de Baileys de ese usuario, tras comprobar la línea de WhatsApp. Un audio anterior puede verificarse con la clave de su mensaje original. Una nueva recepción por Baileys confirma la clave de un registro previo que coincida exactamente. El panel descarta respuestas ambiguas o de una conversación que cambió durante la consulta. Las filas sin evidencia verificada quedan sin acciones de tareas.
+
+La resolución usa el número telefónico cuando dos direcciones del mismo mensaje tienen un vínculo recíproco verificado por Baileys. Si un chat está excluido, la extensión puede identificarlo y mostrar la exclusión. Los endpoints de tareas y mensajes conservan el filtro de exclusión.
 
 Una captura o selección usa la clave de WhatsApp de cada mensaje. Asisto comprueba el JID, el ID y la dirección contra esa clave. Los nombres, el parecido del texto y la cercanía entre horas sirven para presentar contexto. La pertenencia a una conversación se establece por su clave. Un número y un LID se consultan juntos únicamente con un vínculo recíproco del agente Baileys y sin otro vínculo en conflicto.
 

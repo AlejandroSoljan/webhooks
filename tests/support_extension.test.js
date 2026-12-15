@@ -53,6 +53,43 @@ async function verifyPair(first, second, name = 'Cliente') {
  })));
 }
 const keyed = (jid,id,extra={}) => ({ jid,sourceJid:jid,id,fromMe:false,sourceKey:`${!!extra.fromMe}_${jid}_${id}`,...extra });
+test('short row IDs resolve only to unique Baileys evidence in the authorized scope', async () => {
+ const jid='123@lid', otherJid='456@lid';
+ const row=(id,address=jid,extra={})=>({ _id:scopedId(scope,'message',address,id,false),...scope,
+   id,jid:address,fromMe:false,source:'baileys',observedJid:address,...extra });
+ const oldAudio=row('LEGACYAUDIO01',jid,{source:undefined,observedJid:undefined,audio:{seconds:5}});
+ oldAudio.payload=vault.seal({raw:JSON.stringify({key:{remoteJid:jid,id:oldAudio.id,fromMe:false}})},oldAudio._id);
+ const replay=row('LEGACYREPLAY1',jid,{source:undefined,observedJid:undefined,queued:true,at:new Date(),
+   payload:vault.seal({text:'Solicitud anterior'},scopedId(scope,'message',jid,'LEGACYREPLAY1',false))});
+ for(const legacy of [oldAudio,replay]) { delete legacy.source; delete legacy.observedJid; }
+ const uncertain={...row('LEGACYTEXT01')};delete uncertain.source;delete uncertain.observedJid;
+ await service.col('messages').insertMany([
+   row('CURRENTKEY01'),row('CURRENTKEY01',otherJid,{tenantId:'other'}),
+   row('COLLISION001'),row('COLLISION001',otherJid),row('HELDKEY00001',jid,{chatIdentityHold:{incident:'test'}}),
+   row('BROWSERCOPY1',jid,{source:'whatsapp-web-visible'}),oldAudio,replay,uncertain,
+ ]);
+ await service.ingest(scope,{id:replay.id,jid,observedJid:jid,source:'baileys',fromMe:false,at:replay.at,text:'Solicitud anterior'});
+ const path='/messages/keys', body={ids:['CURRENTKEY01','COLLISION001','HELDKEY00001','BROWSERCOPY1','LEGACYAUDIO01','LEGACYREPLAY1','LEGACYTEXT01']};
+ const result=await call(path,body);
+ assert.equal(result.status,200);
+ assert.deepEqual(new Map(result.data.keys),new Map([['CURRENTKEY01','false_123@lid_CURRENTKEY01'],
+   ['LEGACYAUDIO01','false_123@lid_LEGACYAUDIO01'],['LEGACYREPLAY1','false_123@lid_LEGACYREPLAY1']]));
+ assert.equal((await call(path,body,{'X-Asisto-WhatsApp-Line':line('other')})).status,409);
+ assert.equal((await call(path,{ids:['bad']})).status,400);
+ await verifyPair(jid,'5491111119876@s.whatsapp.net');
+ await service.col('messages').insertMany([row('ALIASMATCH01'),row('ALIASMATCH01','5491111119876@s.whatsapp.net')]);
+ assert.deepEqual((await call(path,{ids:['ALIASMATCH01']})).data,{keys:[['ALIASMATCH01','false_5491111119876@s.whatsapp.net_ALIASMATCH01']]});
+});
+
+test('a verified key identifies an excluded conversation without returning its tasks or evidence', async () => {
+ const jid='123@lid', waId='EXCLUDEDKEY01', _id=scopedId(scope,'message',jid,waId,false);
+ await service.saveConfig(scope,{excludedJids:[jid]});
+ await service.col('messages').insertOne({_id,...scope,jid,id:waId,fromMe:false,taskExcluded:true,queued:true,at:new Date()});
+ await service.ingest(scope,{jid,id:waId,fromMe:false,source:'baileys',observedJid:jid,at:new Date(),text:'Privado'});
+ assert.deepEqual((await call('/messages/keys',{ids:[waId]})).data,{keys:[[waId,`false_${jid}_${waId}`]]});
+ assert.deepEqual((await call('/messages?jid='+encodeURIComponent(jid))).data,{jid,excluded:true,tasks:[],messages:[]});
+ assert.equal((await service.col('messages').findOne({_id})).taskExcluded,true);
+});
 test('chat routes require the exact configured WhatsApp line while bootstrap remains available', async () => {
  const headers={'X-Asisto-Extension-Id':extensionId,'X-Asisto-Chat-Identity':'1'};
  const missing=await fetch(base+'/index',{headers});

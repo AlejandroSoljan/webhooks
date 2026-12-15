@@ -67,6 +67,7 @@ async function run(options = {}) {
   let account = store.read('account'), socket, readySocket, socketGeneration = 0, stopped = false, retryAt = 0, tail = Promise.resolve();
   if (!options.loadBaileys) require('./media-stream-patch.cjs').applyMediaStreamPatch();
   const b = await (options.loadBaileys || (() => import('@whiskeysockets/baileys')))();
+  let webVersion, refreshWebVersionAt = 0;
   const request = async (route, body = {}) => {
     const response = await (options.fetchImpl || fetch)(BASE + '/api/support/device/' + route, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json', 'X-Asisto-Instance': instance, ...(account?.token ? { Authorization: 'Bearer ' + account.token } : {}) }, body: JSON.stringify(body) });
     if (!response.ok) { const error = new Error('Agent request failed'); error.status = response.status; throw error; }
@@ -170,10 +171,19 @@ async function run(options = {}) {
       await pause(0);
     }
   };
-  const connect = () => {
+  const connect = async () => {
+    if (b.fetchLatestWaWebVersion && Date.now() >= refreshWebVersionAt) {
+      refreshWebVersionAt = Date.now() + 30_000;
+      const latest = await b.fetchLatestWaWebVersion({ signal: AbortSignal.timeout(5_000) }).catch(() => null);
+      if (latest?.isLatest && latest.version?.length === 3 && latest.version.every(Number.isSafeInteger)) {
+        webVersion = latest.version;
+        refreshWebVersionAt = Date.now() + 60 * 60_000;
+      }
+    }
+    if (stopped) return;
     const creds = readAuth('creds') || b.initAuthCreds(); writeAuth('creds', creds);
     const generation = ++socketGeneration;
-    const active = b.default({ auth: { creds, keys: {
+    const active = b.default({ ...(webVersion ? { version: webVersion } : {}), auth: { creds, keys: {
       async get(type, ids) { const result = {}; for (const id of ids) { let value = readAuth(type + ':' + id); if (type === 'app-state-sync-key' && value) value = b.proto.Message.AppStateSyncKeyData.fromObject(value); result[id] = value; } return result; },
       async set(data) { for (const [type, values] of Object.entries(data)) for (const [id, value] of Object.entries(values)) writeAuth(type + ':' + id, value); },
     } }, logger: require('pino')({ level: 'silent' }), markOnlineOnConnect: false, syncFullHistory: true, shouldSyncHistoryMessage: () => true, shouldIgnoreJid: jid => /@(broadcast|newsletter)$/.test(jid), getMessage: async () => undefined });
@@ -214,7 +224,10 @@ async function run(options = {}) {
       }
       if (update.connection === 'close') {
         socket = undefined; readySocket = undefined; retryAt = Date.now() + 10000;
-        const logout = update.lastDisconnect?.error?.output?.statusCode === b.DisconnectReason.loggedOut;
+        const code = update.lastDisconnect?.error?.output?.statusCode;
+        if (code === 405) refreshWebVersionAt = Math.min(refreshWebVersionAt, Date.now() + 30_000);
+        if (Number.isInteger(code)) console.error(`WhatsApp: conexión cerrada (${code})`);
+        const logout = code === b.DisconnectReason.loggedOut;
         if (logout) clearAuth();
         await request('session', { state: logout ? 'logged_out' : 'reconnecting' });
       }
@@ -226,7 +239,7 @@ async function run(options = {}) {
       status({ state: state.configurationRequired ? 'configuration_required' : 'active', whatsapp: state.desired });
       if (state.desired !== 'connected') {
         if (socket) { stopSocket(); await request('session', { state: 'disconnected' }); }
-      } else if (!socket && Date.now() >= retryAt) connect();
+      } else if (!socket && Date.now() >= retryAt) await connect();
       const contactBatch = state.validated ? [...contactPending].slice(0, 50).map(jid => {
         const { aliases = [], addressBinding, identityConflict } = contacts[jid] || {};
         return { jid, name: contactName(jid), aliases, addressBinding, identityConflict };

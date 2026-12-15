@@ -9,6 +9,8 @@
   let audioRecoveryBusy = false, audioRecoveryRetryAt = 0;
   let chatIndex = AsistoMatch.indexContacts([]);
   const selfSource = 'asisto-whatsapp-self-v1';
+  const bareMessageId = /^[A-Za-z0-9]{10,128}$/;
+  let keySnapshot, pendingKeys;
   const ownPhoneJid = /^\d{7,15}@s\.whatsapp\.net$/;
   function readOwnLine() {
     return new Promise(resolve => {
@@ -47,7 +49,7 @@
   const AUDIO_SELECTOR = 'audio, [data-icon*="audio" i], [data-icon^="ptt-" i], [data-testid*="audio" i], [data-testid^="ptt-" i], [data-testid*="voice-message" i], [data-testid*="voice-note" i], [aria-label*="mensaje de voz" i], [aria-label*="nota de voz" i], [aria-label*="voice message" i], [aria-label*="voice note" i]';
   const isAudio = node => node.matches(AUDIO_SELECTOR) || !!node.querySelector(AUDIO_SELECTOR);
   const snapshot = node => {
-    const evidence = parseMessageKey(node.getAttribute('data-id'));
+    const evidence = keyForNode(node);
     if (!evidence || evidence.sourceJid !== currentJid) return null;
     const pre = node.matches('[data-pre-plain-text]') ? node : node.querySelector('[data-pre-plain-text]');
     const at = visibleMessageAt(node, pre);
@@ -85,12 +87,52 @@
     return NaN;
   }
   const statusLabel = status => ({ pending: 'Sin guardar en HubSpot', saved: 'HubSpot', discarded: 'Descartada' }[status] || 'Asignada');
-  const whatsappMessageKey = '[data-id^="true_"], [data-id^="false_"]';
+  function bareRows() {
+    return [...document.querySelectorAll('#main [data-id]')].filter(node =>
+      bareMessageId.test(node.getAttribute('data-id') || '') && !node.closest('header, footer, [data-asisto-owned]')).slice(-120);
+  }
+  const mainTitle = () => labelText(contactLabel(document.querySelector('#main header')));
+  function sameRows(snapshot, nodes) {
+    return snapshot && snapshot.title === mainTitle() && snapshot.rows.length === nodes.length &&
+      snapshot.rows.every(({ node, id }, index) => node === nodes[index] && id === node.getAttribute('data-id'));
+  }
+  function requestRowKeys() {
+    const nodes = bareRows();
+    if (!owner || !nodes.length || sameRows(pendingKeys, nodes) ||
+        (sameRows(keySnapshot, nodes) && (keySnapshot.keys.size === nodes.length || Date.now() < keySnapshot.retryAt))) return;
+    const snapshot = { owner, title: mainTitle(), rows: nodes.map(node => ({ node, id: node.getAttribute('data-id') })) };
+    pendingKeys = snapshot;
+    const ids = [...new Set(snapshot.rows.map(row => row.id))];
+    chrome.runtime.sendMessage({ action: 'MESSAGE_KEYS', owner, ids }).catch(() => null).then(response => {
+      if (pendingKeys !== snapshot) return;
+      pendingKeys = null;
+      if (snapshot.owner !== owner || !sameRows(snapshot, bareRows())) return;
+      const byId = new Map();
+      for (const entry of (Array.isArray(response?.data?.keys) ? response.data.keys : []).slice(0, 120)) {
+        if (!Array.isArray(entry) || entry.length !== 2) continue;
+        const [id, serialized] = entry, key = parseMessageKey(serialized);
+        if (key?.id === id) byId.set(id, byId.has(id) ? null : key);
+      }
+      snapshot.keys = new Map(snapshot.rows.filter(row => byId.get(row.id)).map(row => [row.node, byId.get(row.id)]));
+      snapshot.retryAt = Date.now() + 30_000;
+      keySnapshot = snapshot;
+      scheduleUpdate();
+    });
+  }
+  function keyForNode(node) {
+    const id = node.getAttribute('data-id');
+    return parseMessageKey(id) || (keySnapshot?.title === mainTitle() && keySnapshot.keys.get(node)?.id === id ? keySnapshot.keys.get(node) : null);
+  }
   function keyedRows() {
-    return [...document.querySelectorAll('#main ' + whatsappMessageKey.replace(', ', ', #main '))].flatMap(node => {
-      if (node.closest('#main header, #main footer, [data-asisto-owned]') || node.parentElement?.closest(whatsappMessageKey)) return [];
-      const key = parseMessageKey(node.getAttribute('data-id'));
-      return key ? [{ node, ...key }] : [];
+    const nodes = [...document.querySelectorAll('#main [data-id]')];
+    const bare = nodes.filter(node => bareMessageId.test(node.getAttribute('data-id') || '') &&
+      !node.closest('header, footer, [data-asisto-owned]')).slice(-120);
+    const cached = sameRows(keySnapshot, bare) ? keySnapshot.keys : null;
+    return nodes.flatMap(node => {
+      if (node.closest('header, footer, [data-asisto-owned]')) return [];
+      const key = parseMessageKey(node.getAttribute('data-id')) || cached?.get(node);
+      const parent = node.parentElement?.closest('[data-id]');
+      return key && !(parent && (parseMessageKey(parent.getAttribute('data-id')) || cached?.has(parent))) ? [{ node, ...key }] : [];
     });
   }
   function messageNodes() {
@@ -226,6 +268,7 @@
       const response = await chrome.runtime.sendMessage({ action: 'MESSAGES', ...request });
       if (response?.data?.jid !== requestedJid || !Array.isArray(response.data.tasks) || generation !== messageRequest || !contextMatches(request)) return;
       taskData = response.data;
+      if (taskData.excluded) showCaptureNotice('Este chat está excluido del análisis de tareas en Asisto.');
       const nodes = renderMessageControls();
       void recoverVisibleAudio(requestedJid, nodes, taskData);
       const previous = pendingTaskFingerprint;
@@ -240,7 +283,7 @@
   }
   function audioRecoveryMessage(node, jid, now) {
     if (!node.isConnected || !isAudio(node)) return null;
-    const key = parseMessageKey(node.getAttribute('data-id'));
+    const key = keyForNode(node);
     if (!key || key.sourceJid !== jid || (jid.endsWith('@g.us') && !key.fromMe && !key.participant)) return null;
     const pre = node.matches('[data-pre-plain-text]') ? node : node.querySelector('[data-pre-plain-text]');
     // A duration rendered on its own is not a reliable message clock.
@@ -275,14 +318,15 @@
     finally { audioRecoveryBusy = false; }
   }
   function scheduleVisibleCapture() {
-    if (!currentJid || visibleCaptureTimer || visibleCaptureBusy || Date.now() < visibleCaptureRetryAt) return;
+    if (!currentJid || taskData.excluded || visibleCaptureTimer || visibleCaptureBusy || Date.now() < visibleCaptureRetryAt) return;
     const context = { jid: currentJid, owner, contextEpoch };
     visibleCaptureTimer = setTimeout(() => { visibleCaptureTimer = null; captureVisibleMessages(context).catch(() => {}); }, 1400);
   }
   async function captureVisibleMessages(context) {
-    if (!contextMatches(context) || visibleCaptureBusy || document.visibilityState === 'hidden') return;
+    if (!contextMatches(context) || taskData.excluded || visibleCaptureBusy || document.visibilityState === 'hidden') return;
     const now = Date.now(), cutoff = now - 48 * 60 * 60 * 1000, candidates = [];
     for (const node of messageNodes()) {
+      if (!parseMessageKey(node.getAttribute('data-id'))) continue;
       const row = node.isConnected && snapshot(node);
       if (!row || row.sourceJid !== context.jid) continue;
       const at = +new Date(row.at), content = row.text.trim();
@@ -345,7 +389,10 @@
   function identifyConversation() {
     const header = document.querySelector('#main header'), name = labelText(contactLabel(header));
     if (!header || !name) return { jid: '', name };
+    const bare = bareRows();
+    if (bare.length && !sameRows(keySnapshot, bare)) return { jid: '', name };
     const rows = keyedRows();
+    if (bare.length && !rows.length) return { jid: '', name };
     const actualIds = [...new Set(rows.map(row => row.sourceJid))];
     const selectedRows = [...document.querySelectorAll('#pane-side [aria-selected="true"], #pane-side [aria-current="true"], #pane-side [aria-current="page"]')];
     const selected = selectedRows.map(target => ({ name: labelText(contactLabel(target)), jid: directIdentity(target) }));
@@ -379,12 +426,14 @@
   function update() {
     if (stopped || document.visibilityState === 'hidden') return;
     observer.disconnect();
+    requestRowKeys();
     const active = identifyConversation(), jid = owner ? active.jid : '';
     if (currentJid !== jid || currentName !== active.name) {
       currentJid = jid; currentName = active.name;
       if (jid) lastConfirmed = active;
       contextEpoch = Math.max(contextEpoch + 1, Date.now());
       taskData = { tasks: [], messages: [] }; pendingTaskFingerprint = null;
+      showCaptureNotice('');
       clearTimeout(visibleCaptureTimer); visibleCaptureTimer = null;
       ++messageRequest; tasksInFlight = null; selected.clear(); anchorId = '';
       const context = { jid, owner, contextEpoch };
@@ -441,6 +490,7 @@
         const nextOwner = nextOwnJid ? result?.data?.owner || '' : '';
         if (owner !== nextOwner || confirmedOwnJid !== nextOwnJid) {
           lastConfirmed = null;
+          keySnapshot = null; pendingKeys = null;
           capturedVisibleMessages.clear(); audioRecoveryAttempts.clear();
           currentJid = ''; currentName = '';
         }

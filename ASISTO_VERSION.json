@@ -1,8 +1,8 @@
 {
   "proyecto": "Asisto Webhooks",
-  "version": "5.00.366",
+  "version": "5.00.367",
   "fecha": "2026-12-15",
-  "rama": "codex/asisto-agent-heartbeat-repair",
+  "rama": "codex/asisto-chat-identity-rebuild",
   "politica": "Los archivos de codigo y documentacion llevan cabecera. JSON, binarios e imagenes se registran aqui para preservar su formato.",
   "date": "2026-12-15"
 }

@@ -135,6 +135,45 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     const rows = await s.col('drafts').find({ ...scope, jid: { $in: contact.aliases }, state: { $nin: ['merged', 'ignored'] }, $or: [{ 'hubspot.state': { $ne: 'saved' } }, { 'hubspot.pendingFollowup': true }, { sourceChanged: true }, { reconciliationRequired: true }] }).sort({ updatedAt: -1 }).limit(100).toArray();
     return (await s.filterDraftChat(scope, rows)).map(row => { const fields = s.vault.open(row.fields, row._id); return { id: row._id, jid: row.jid, subject: fields.subject || 'Tarea para revisar', contact: fields.contact || contact?.name || '', state: row.state, taskStatus: fields.status || 'Sin clasificar', status: row.state === 'ignored' ? 'discarded' : (row.hubspot?.pendingFollowup || row.sourceChanged || row.reconciliationRequired) ? 'pending' : row.hubspot?.ticketId ? 'saved' : 'pending', hubspot: row.hubspot || null }; });
   }));
+  router.post('/messages/keys', route(async (req, s, scope) => {
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 120 ||
+        ids.some(id => typeof id !== 'string' || !/^[A-Za-z0-9]{10,128}$/.test(id))) fail('invalid_message_ids');
+    const rows = await s.col('messages').find({ ...scope, id: { $in: [...new Set(ids)] } }, {
+      projection: { jid: 1, id: 1, fromMe: 1, source: 1, observedJid: 1, baileysKeyVerifiedAt: 1, chatIdentityHold: 1, audio: 1, payload: 1 },
+    }).toArray();
+    const contacts = await contactDirectory(s, scope, [...new Set(rows.map(row => row.jid).filter(validChatJid))]);
+    const matches = new Map(), origins = new Map();
+    for (const row of rows) {
+      // Proving the conversation also lets the UI show an existing exclusion.
+      // No content or task data is returned here, even for excluded chats.
+      if (!validChatJid(row.jid) || typeof row.fromMe !== 'boolean' || row.chatIdentityHold) continue;
+      if (!origins.has(row.id)) origins.set(row.id, new Set());
+      origins.get(row.id).add(`${row.fromMe}_${[...contacts(row.jid).aliases].sort().join(',')}`);
+      const trusted = (row.source === 'baileys' && row.observedJid === row.jid) ||
+        (!row.source && row.baileysKeyVerifiedAt instanceof Date);
+      let original;
+      if (row.audio && (trusted || !row.source)) {
+        try { original = JSON.parse(s.vault.open(row.payload, row._id).raw)?.key; }
+        catch { /* An old message without its original key cannot establish identity. */ }
+      }
+      const exactOriginal = original?.remoteJid === row.jid && original?.id === row.id && !!original?.fromMe === row.fromMe;
+      if (!trusted && !exactOriginal) continue;
+      const participant = row.jid.endsWith('@g.us') && exactOriginal && validChatJid(original.participant) &&
+          !original.participant.endsWith('@g.us') ? '_' + original.participant : '';
+      const key = `${row.fromMe}_${row.jid}_${row.id}${participant}`;
+      if (!matches.has(row.id)) matches.set(row.id, new Set());
+      matches.get(row.id).add(key);
+    }
+    const keys = [];
+    for (const [id, candidates] of matches) {
+      if (origins.get(id).size !== 1) continue;
+      const [one] = candidates;
+      const phoneKeys = [...candidates].filter(key => parseSourceKey(key)?.jid.endsWith('@s.whatsapp.net'));
+      if (candidates.size === 1 || (candidates.size === 2 && phoneKeys.length === 1)) keys.push([id, phoneKeys[0] || one]);
+    }
+    return { keys };
+  }));
   router.get('/messages', route(async (req, s, scope) => {
     const jid = text(req.query.jid, 200);
     if (!validChatJid(jid)) fail('invalid_jid');

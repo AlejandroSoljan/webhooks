@@ -256,6 +256,11 @@ class SupportService {
     const catchup = historical && this.recentHistory(scope, message, this.now(), boundary);
     const doc = { _id, ...scope, ...metadata, historical, catchup, ...(boundary ? { historyResumeAt: boundary } : {}), contentTooLarge, ...(taskExcluded ? { taskExcluded: true } : {}), payload: this.vault.seal({ text: contentTooLarge ? '' : String(content), raw: taskExcluded ? null : raw }, _id), queued: taskExcluded, receivedAt: this.now() };
     const inserted = await this.col('messages').updateOne({ _id, ...scope }, { $setOnInsert: doc }, { upsert: true });
+    if (!inserted.upsertedCount && message.source === 'baileys' && message.observedJid === message.jid) {
+      await this.col('messages').updateOne({ _id, ...scope, jid: message.jid, id: message.id,
+        fromMe: !!message.fromMe, source: { $exists: false }, chatIdentityHold: { $exists: false },
+        baileysKeyVerifiedAt: { $exists: false } }, { $set: { baileysKeyVerifiedAt: this.now() } });
+    }
     if (taskExcluded) {
       if (!inserted.upsertedCount) await this.col('messages').updateOne({ _id, ...scope }, { $set: { queued: true, taskExcluded: true } });
       return { id: _id, archived: true, tasksExcluded: true };
