@@ -1,10 +1,16 @@
 // Asisto | Version: 5.00.365 | Fecha: 2026-12-14
 const crypto = require('node:crypto');
 const taskGrouping = require('./task_grouping');
+const { validChatJid, parseSourceKey, contactDirectory } = require('./chat_identity');
 const MAX_TASK_ATTEMPTS = 3;
 const AUDIO_WITHOUT_TEXT = new Set(['local_transcription_unavailable', 'audio_file_unavailable', 'audio_limit_exceeded', 'invalid_audio_path', 'desktop_audio_required']);
 const RETRYABLE_RECOVERED_AUDIO = ['local_audio_unavailable_or_too_large', 'local_audio_or_connection_failed'];
 const { fail, scopedId, hash, settings, excluded, groupTasks, analyze, ANALYZER_VERSION, GROUPING_VERSION, text, range } = require('./core');
+const browserEvidence = new Set(['whatsapp-web-visible', 'whatsapp-web-manual', 'baileys-visible-reconciled']);
+function hasBoundSource(row) {
+  const key = parseSourceKey(row.sourceKey);
+  return key && key.jid === row.jid && row.observedJid === row.jid && key.id === row.id && key.fromMe === row.fromMe;
+}
 
 class SupportService {
   constructor(db, vault, { transcribe = null, titleAnalyzer = null, now = () => new Date(), allowPaidTranscription = true } = {}) {
@@ -12,6 +18,46 @@ class SupportService {
     this.allowPaidTranscription = allowPaidTranscription;
   }
   col(name) { return this.db.collection(`support_${name}`); }
+  async filterChatEvidence(scope, rows) {
+    const candidates = rows.filter(row => !row.chatIdentityHold && !row.taskExcluded &&
+      !String(row.id || '').startsWith('asisto-local-') &&
+      (!browserEvidence.has(row.source) || hasBoundSource(row)));
+    const ids = [...new Set(candidates.filter(row => browserEvidence.has(row.source)).map(row => row.id).filter(Boolean))];
+    if (!ids.length) return candidates;
+    const copies = await this.col('messages').find({ ...scope, id: { $in: ids } },
+      { projection: { id: 1, jid: 1, fromMe: 1, source: 1 } }).toArray();
+    const forContact = await contactDirectory(this, scope, [...new Set([...candidates, ...copies].map(row => row.jid))]);
+    const byMessage = new Map();
+    for (const row of copies) {
+      const key = (row.fromMe === true) + ':' + row.id;
+      const corresponding = byMessage.get(key) || [];
+      corresponding.push(row);
+      byMessage.set(key, corresponding);
+    }
+    return candidates.filter(row => {
+      if (!browserEvidence.has(row.source)) return true;
+      const aliases = forContact(row.jid).aliases;
+      const matching = byMessage.get((row.fromMe === true) + ':' + row.id) || [];
+      return matching.every(other => aliases.includes(other.jid));
+    });
+  }
+  async filterDraftChat(scope, drafts) {
+    const candidates = drafts.filter(row => !row.chatIdentityHold && validChatJid(row.jid) &&
+      (row.messageIds?.length || !row.events?.some(event => ['generated', 'messages_assigned_new', 'messages_reassigned_out'].includes(event.action))));
+    if (!candidates.length) return candidates;
+    const ids = [...new Set(candidates.flatMap(row => row.messageIds || []))];
+    const rows = ids.length ? await this.col('messages').find({ ...scope, _id: { $in: ids } },
+      { projection: { jid: 1, id: 1, fromMe: 1, source: 1, sourceKey: 1, observedJid: 1, chatIdentityHold: 1, taskExcluded: 1 } }).toArray() : [];
+    const safe = new Map((await this.filterChatEvidence(scope, rows)).map(row => [row._id, row]));
+    const forContact = await contactDirectory(this, scope, [...new Set(candidates.map(row => row.jid))]);
+    return candidates.filter(draft => {
+      const jids = forContact(draft.jid).aliases;
+      return (draft.messageIds || []).every(id => jids.includes(safe.get(id)?.jid));
+    });
+  }
+  async assertDraftChat(scope, draft) {
+    if (!(await this.filterDraftChat(scope, [draft])).length) fail('draft_chat_identity_unverified', 409);
+  }
   async captureHistoryResume(scope) {
     if (!taskGrouping.enabled(scope.tenantId)) return null;
     const last = await this.col('messages').find({ ...scope, at: { $lte: this.now() } }, { projection: { at: 1 } }).sort({ at: -1 }).limit(1).next();
@@ -196,28 +242,8 @@ class SupportService {
   async ingest(scope, message, { historical = false } = {}) {
     const config = await this.config(scope);
     if (!/^(?:[^@]+@(s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us)$/.test(String(message?.jid || '')) || !message.id || !Number.isFinite(+message.at) || message.at > new Date(+this.now() + 300000)) return { ignored: true };
-    if (typeof message.text === 'string' && message.text.trim()) {
-      const start = new Date(+message.at - 90000), end = new Date(+message.at + 90000);
-      const normalizeVisibleText = value => String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
-      const importingVisible = message.source === 'whatsapp-web-visible';
-      const candidates = await this.col('messages').find({
-        ...scope, jid: message.jid, fromMe: !!message.fromMe,
-        source: importingVisible ? { $ne: 'whatsapp-web-visible' } : 'whatsapp-web-visible',
-        at: { $gte: start, $lte: end },
-      }).limit(20).toArray();
-      for (const existing of candidates.sort((a, b) => Math.abs(+new Date(a.at) - +new Date(message.at)) - Math.abs(+new Date(b.at) - +new Date(message.at)))) {
-        const existingPayload = this.vault.open(existing.payload, existing._id);
-        if (!existingPayload?.text || normalizeVisibleText(existingPayload.text) !== normalizeVisibleText(message.text)) continue;
-        // Baileys may arrive before the browser fallback or after it. Compare
-        // both directions so the two sources cannot create duplicate evidence.
-        if (importingVisible) return { id: existing._id, duplicate: true, matchedExisting: true };
-        const reconciled = await this.col('messages').updateOne(
-          { _id: existing._id, ...scope, source: 'whatsapp-web-visible' },
-          { $set: { id: message.id, source: 'baileys-visible-reconciled', baileysReceivedAt: this.now() } }
-        );
-        if (reconciled.matchedCount) return { id: existing._id, duplicate: true, reconciled: true };
-        if (await this.col('messages').findOne({ ...scope, jid: message.jid, fromMe: !!message.fromMe, id: message.id }, { projection: { _id: 1 } })) return { duplicate: true, reconciled: true };
-      }
+    if (browserEvidence.has(message.source)) {
+      if (!hasBoundSource(message) || !(await this.filterChatEvidence(scope, [message])).length) return { ignored: true };
     }
     const taskExcluded = await this.excludedChat(scope, message, config);
     const _id = scopedId(scope, 'message', message.jid, message.id, !!message.fromMe);
@@ -230,6 +256,11 @@ class SupportService {
     const catchup = historical && this.recentHistory(scope, message, this.now(), boundary);
     const doc = { _id, ...scope, ...metadata, historical, catchup, ...(boundary ? { historyResumeAt: boundary } : {}), contentTooLarge, ...(taskExcluded ? { taskExcluded: true } : {}), payload: this.vault.seal({ text: contentTooLarge ? '' : String(content), raw: taskExcluded ? null : raw }, _id), queued: taskExcluded, receivedAt: this.now() };
     const inserted = await this.col('messages').updateOne({ _id, ...scope }, { $setOnInsert: doc }, { upsert: true });
+    if (!inserted.upsertedCount && message.source === 'baileys' && message.observedJid === message.jid) {
+      await this.col('messages').updateOne({ _id, ...scope, jid: message.jid, id: message.id,
+        fromMe: !!message.fromMe, source: { $exists: false }, chatIdentityHold: { $exists: false },
+        baileysKeyVerifiedAt: { $exists: false } }, { $set: { baileysKeyVerifiedAt: this.now() } });
+    }
     if (taskExcluded) {
       if (!inserted.upsertedCount) await this.col('messages').updateOne({ _id, ...scope }, { $set: { queued: true, taskExcluded: true } });
       return { id: _id, archived: true, tasksExcluded: true };
@@ -242,6 +273,30 @@ class SupportService {
         { $set: { historical: false, queued: false } }
       );
       const previous = await this.col('messages').findOne({ _id, ...scope });
+      const hold = previous?.chatIdentityHold;
+      const recoverHeldOrigin = hold?.reason === 'duplicate_whatsapp_identity' && !!hold.incident;
+      if (message.source === 'baileys' && browserEvidence.has(previous?.source) &&
+          !previous.taskExcluded && (!hold || recoverHeldOrigin)) {
+        const payload = this.vault.open(previous.payload, _id);
+        const auditCopy = recoverHeldOrigin ? {
+          identityRecoveredFrom: { hold, source: previous.source, observedJid: previous.observedJid,
+            sourceKey: previous.sourceKey, at: previous.at, payload: previous.payload },
+        } : {};
+        const holdGuard = hold ? { 'chatIdentityHold.incident': hold.incident } : { chatIdentityHold: { $exists: false } };
+        const confirmed = await this.col('messages').updateOne(
+          { _id, ...scope, jid: message.jid, id: message.id, fromMe: !!message.fromMe, source: previous.source,
+            taskExcluded: { $ne: true }, ...holdGuard, payload: previous.payload },
+          { $set: { source: 'baileys', observedJid: message.jid, at: message.at, audio: message.audio || null,
+            payload: this.vault.seal({ ...payload, text: contentTooLarge ? '' : String(content), raw }, _id),
+            contentTooLarge, queued: false, baileysReceivedAt: this.now(), ...auditCopy },
+            $unset: { chatIdentityHold: '', sourceKey: '' } });
+        if (confirmed.modifiedCount) {
+          await this.enqueueMessage(scope, { ...previous, ...message }, 0);
+          await this.col('messages').updateOne({ _id, ...scope }, { $set: { queued: true } });
+          if (recoverHeldOrigin) await this.audit(scope, 'chat_identity_confirmed_by_baileys', _id);
+          return { id: _id, recovered: true, reconciled: true };
+        }
+      }
       if (await this.hydrateAudioReplay(scope, previous, message, boundary)) return { id: _id, recovered: true, audioRecovered: true };
       if (previous?.queued) return { id: _id, duplicate: true };
       await this.enqueueMessage(scope, previous || doc, config.inactivityMs);
@@ -382,7 +437,7 @@ class SupportService {
   }
   async repairTitle(scope) {
     if (!this.titleAnalyzer) return false;
-    const row = await this.col('drafts').findOne({ ...scope, analyzerVersion: { $ne: ANALYZER_VERSION }, state: { $nin: ['merged', 'ignored'] }, 'hubspot.state': { $ne: 'saved' } }, { sort: { updatedAt: 1 } });
+    const row = await this.col('drafts').findOne({ ...scope, chatIdentityHold: { $exists: false }, analyzerVersion: { $ne: ANALYZER_VERSION }, state: { $nin: ['merged', 'ignored'] }, 'hubspot.state': { $ne: 'saved' } }, { sort: { updatedAt: 1 } });
     return this.summarizeDraft(scope, row);
   }
   async summarizeDraft(scope, selected) {
@@ -391,6 +446,7 @@ class SupportService {
       ? await this.col('drafts').findOne({ _id: text(selected, 64), ...scope, state: { $nin: ['merged', 'ignored'] }, 'hubspot.state': { $ne: 'saved' } })
       : selected;
     if (!row || row.hubspot?.ticketId || ['saved','sending','uncertain'].includes(row.hubspot?.state)) return false;
+    if (!(await this.filterDraftChat(scope, [row])).length) return false;
     if (excluded({ jid: row.jid }, await this.config(scope))) return false;
     const fields = this.vault.open(row.fields, row._id), source = this.vault.open(row.source, row._id + ':source');
     const generatedOnly = taskGrouping.enabled(scope.tenantId) ? require('./task_assessment').repairable(row) : row.events?.every(event => ['generated', 'source_changed', 'tasks_merged'].includes(event.action)) === true;
@@ -423,6 +479,7 @@ class SupportService {
     if (!this.titleAnalyzer) return false;
     const row = await this.col('drafts').findOne({ _id: text(id, 64), ...scope, state: { $nin: ['merged', 'ignored'] }, $or: [{ sourceChanged: true }, { reconciliationRequired: true }] });
     if (!row?.messageIds?.length) return false;
+    if (!(await this.filterDraftChat(scope, [row])).length) return false;
     if (excluded({ jid: row.jid }, await this.config(scope))) return false;
     const messageHash = hash(row.messageIds);
     if (row.sourceSuggestionMessageHash === messageHash) return false;
@@ -510,7 +567,8 @@ class SupportService {
     const rows = (await this.col('messages').find({ ...scope, jid: job.jid }).sort({ at: 1, _id: 1 }).limit(5001).toArray()).map(row => ({ ...row, name: whatsappContact?.name || row.name }));
     if (rows.length > 5000) fail('conversation_requires_pagination', 422);
     const reviewIds = job.reviewMessageIds ? new Set(job.reviewMessageIds) : null;
-    const eligible = rows.filter(m => !excluded(m, config) && (reviewIds ? reviewIds.has(m._id) : job.dates ? m.at >= job.dates.start && m.at < job.dates.end : this.liveEvidence(scope, m, boundary)));
+    const eligible = await this.filterChatEvidence(scope, rows.filter(m => !excluded(m, config) &&
+      (reviewIds ? reviewIds.has(m._id) : job.dates ? m.at >= job.dates.start && m.at < job.dates.end : this.liveEvidence(scope, m, boundary))));
     // A queued job can become due before the last received message has settled.
     // Keep it pending instead of silently completing without creating a draft.
     if (!job.dates && eligible.length) {
@@ -562,9 +620,10 @@ class SupportService {
     let detectedGroups;
     if (groupingMessages.length && taskGrouping.enabled(scope.tenantId) && this.titleAnalyzer?.group) {
       const latestAt = +groupingMessages.at(-1).at;
+      const previousTickets = await this.filterDraftChat(scope, registered);
       const savedContext = job.generatedRepairOnly || groupingMessages.length > 495 || groupingMessages.reduce((n, m) => n + m.text.length, 0) > 80000
         ? []
-        : registered.filter(row => row.hubspot?.state === 'saved' && row.hubspot.ticketId && Math.abs(latestAt - +new Date(row.hubspot.savedAt)) <= 7 * 86400000)
+        : previousTickets.filter(row => row.hubspot?.state === 'saved' && row.hubspot.ticketId && Math.abs(latestAt - +new Date(row.hubspot.savedAt)) <= 7 * 86400000)
           .sort((a, b) => +new Date(b.hubspot.savedAt) - +new Date(a.hubspot.savedAt)).slice(0, 5)
           .map(row => {
             const fields = this.vault.open(row.fields, row._id);
@@ -642,6 +701,10 @@ class SupportService {
         if (!ids.length) continue;
         existing = existing.filter(row => !protectedRows.includes(row) && row.messageIds.some(id => ids.includes(id)));
       }
+      const active = await this.filterDraftChat(scope, existing);
+      const activeIds = new Set(active.map(row => row._id));
+      const heldDraftIds = new Set(existing.filter(row => !activeIds.has(row._id)).map(row => row._id));
+      existing = active;
       // Replaying already saved evidence is not a new follow-up, even if
       // grouping now spans several tickets or an analyzer version changed.
       const savedIds = new Set(existing.filter(row => row.hubspot?.state === 'saved').flatMap(row => row.messageIds || []));
@@ -702,11 +765,15 @@ class SupportService {
         summaryHash = fingerprint;
       }
       if (result.description?.length > 100000) fail('conversation_window_too_large', 422);
-      const _id = existing[0]?._id || (job.generatedRepairOnly ? scopedId(scope, 'review-draft', job._id, hash(ids)) : scopedId(scope, 'draft', ids[0]));
-      const mutableGuard = taskGrouping.enabled(scope.tenantId) ? { 'hubspot.ticketId': { $in: [null, ''] }, 'hubspot.state': { $nin: ['saved', 'sending', 'uncertain'] }, ...(job.generatedRepairOnly ? { 'events.by': { $exists: false } } : {}) } : { 'hubspot.state': { $nin: ['sending', 'uncertain'] } };
+      const proposedId = job.generatedRepairOnly ? scopedId(scope, 'review-draft', job._id, hash(ids)) : scopedId(scope, 'draft', ids[0]);
+      const replacesHeldDraft = !existing.length && heldDraftIds.has(proposedId);
+      const _id = existing[0]?._id || (replacesHeldDraft ? scopedId(scope, 'identity-recovered-draft', proposedId) : proposedId);
+      const mutableGuard = { chatIdentityHold: { $exists: false }, ...(taskGrouping.enabled(scope.tenantId)
+        ? { 'hubspot.ticketId': { $in: [null, ''] }, 'hubspot.state': { $nin: ['saved', 'sending', 'uncertain'] }, ...(job.generatedRepairOnly ? { 'events.by': { $exists: false } } : {}) }
+        : { 'hubspot.state': { $nin: ['sending', 'uncertain'] } }) };
       await check();
       await this.col('usage').insertOne({ ...scope, conversationId: job.jid, recordId: _id, fingerprint, model: ANALYZER_VERSION, kind: 'analysis', inputTokens: 0, outputTokens: 0, audioSeconds: 0, processingUnits: group.reduce((n, m) => n + m.text.length, 0), unit: 'characters', costUsd: 0, durationMs: Date.now() - started, result: result.result, at: this.now() });
-      const memory = await this.col('memory').findOne({ ...scope, jid: job.jid });
+      const memory = replacesHeldDraft ? null : await this.col('memory').findOne({ ...scope, jid: job.jid });
       const draft = { ...result, messageDate: group[0].at.toISOString(), companyId: memory?.companyId || '', company: memory?.company || '', contactId: memory?.contactId || '', contact: memory?.contact || whatsappContact?.name || group.find(m => !m.fromMe && m.name)?.name || '', identitySource: memory?.source || (memory?.verifiedAt ? 'hubspot' : 'unassigned'), proposedAction: 'review' };
       const sourceDraft = { ...draft, description: evidenceDescription, summaryDescription: result.description };
       if (existing.length) {
@@ -726,7 +793,8 @@ class SupportService {
 
   async listDrafts(scope, before, view = 'all') {
     if (!['all', 'tasks', 'ignored'].includes(view)) fail('invalid_draft_view');
-    const rows = await this.col('drafts').find({ ...scope, state: { $ne: 'merged' }, ...(view === 'tasks' ? { state: { $nin: ['ignored', 'merged'] } } : view === 'ignored' ? { state: 'ignored' } : {}), ...(before ? { _id: { $lt: text(before, 64) } } : {}) }).sort({ _id: -1 }).limit(50).toArray();
+    const candidates = await this.col('drafts').find({ ...scope, chatIdentityHold: { $exists: false }, state: { $ne: 'merged' }, ...(view === 'tasks' ? { state: { $nin: ['ignored', 'merged'] } } : view === 'ignored' ? { state: 'ignored' } : {}), ...(before ? { _id: { $lt: text(before, 64) } } : {}) }).sort({ _id: -1 }).limit(50).toArray();
+    const rows = await this.filterDraftChat(scope, candidates);
     const decoded = rows.map(({ fields, source, ...row }) => ({ ...row, fields: this.vault.open(fields, row._id), source: this.vault.open(source, row._id + ':source') }));
     const missing = [...new Set(decoded.filter(row => !row.fields.contact).map(row => row.jid))];
     if (missing.length) {
@@ -741,19 +809,32 @@ class SupportService {
   async evidence(scope, id) {
     const draft = await this.col('drafts').findOne({ _id: text(id, 64), ...scope });
     if (!draft) fail('not_found', 404);
+    await this.assertDraftChat(scope, draft);
     const rows = await this.col('messages').find({ ...scope, _id: { $in: draft.messageIds } }).sort({ at: 1, _id: 1 }).limit(500).toArray();
     return { description: rows.map(row => {
       const payload = this.vault.open(row.payload, row._id);
       return `${row.at.toISOString()} ${row.fromMe ? 'Operador' : 'Contacto'}: ${row.audio && !payload.transcribed ? '[Audio pendiente de transcripción]' : payload.text}`;
     }).join('\n').slice(0, 100000) };
   }
-  async assignMessages(scope, input) {
+  async assignMessages(scope, input, { requireObservedSource = false } = {}) {
     const jid = text(input.jid, 200);
+    if (!validChatJid(jid)) fail('invalid_jid');
     const waIds = Array.isArray(input.messageIds) ? [...new Set(input.messageIds.map(id => text(id, 200)))] : [];
     if (!waIds.length || waIds.length > 200) fail('invalid_message_selection');
-    const contact = await this.col('contacts').findOne({ ...scope, $or: [{ _id: scopedId(scope, 'contact', jid) }, { jid }, { aliases: jid }] });
+    const observed = new Map();
+    if (requireObservedSource) {
+      const selected = Array.isArray(input.selectedMessages) ? input.selectedMessages : [];
+      if (selected.length !== waIds.length) fail('message_chat_identity_unverified', 409);
+      for (const row of selected) {
+        const key = parseSourceKey(row?.sourceKey);
+        if (!key || row.sourceJid !== jid || row.jid !== jid || key.jid !== jid || key.id !== row.id ||
+            key.fromMe !== row.fromMe || !waIds.includes(key.id) || observed.has(key.id)) fail('message_chat_identity_unverified', 409);
+        observed.set(key.id, key.fromMe);
+      }
+    }
+    const contact = (await contactDirectory(this, scope, [jid]))(jid);
     if (excluded({ jid, name: contact?.name }, await this.config(scope))) fail('conversation_excluded', 409);
-    const jids = [...new Set([jid, ...(contact?.aliases || [])])];
+    const jids = contact.aliases;
     let rows = await this.col('messages').find({ ...scope, jid: { $in: jids }, id: { $in: waIds } }).sort({ at: 1, _id: 1 }).toArray();
     if (rows.length !== waIds.length && Array.isArray(input.selectedMessages)) {
       const found = new Set(rows.map(row => row.id));
@@ -761,12 +842,23 @@ class SupportService {
       // Explicit message selection may include history not delivered by Baileys.
       // Import only selected, readable evidence; never replace stored content.
       const imports = missing.map(id => input.selectedMessages.find(row => row?.id === id));
-      if (imports.some(row => !row || !jids.includes(row.jid) || typeof row.text !== 'string' || !row.text.trim() || row.text.length > 20000 || (row.observedAt !== true && (!Number.isFinite(+new Date(row.at)) || !row.at)))) fail('message_selection_not_found', 404);
-      for (const row of imports) await this.ingest(scope, { id: row.id, jid, at: row.observedAt === true ? this.now() : new Date(row.at), text: row.text, fromMe: row.fromMe === true, name: contact?.name || '' }, { historical: true });
+      const validImport = row => {
+        const key = parseSourceKey(row?.sourceKey);
+        return key && row.sourceJid === jid && row.jid === jid && key.jid === jid &&
+          key.id === row.id && key.fromMe === row.fromMe &&
+          typeof row.text === 'string' && row.text.trim() && row.text.length <= 20000 &&
+          (row.observedAt === true || (row.at && Number.isFinite(+new Date(row.at))));
+      };
+      if (imports.some(row => !validImport(row))) fail('message_chat_identity_unverified', 409);
+      for (const row of imports) await this.ingest(scope, { id: row.id, jid, observedJid: jid,
+        source: 'whatsapp-web-manual', sourceKey: row.sourceKey, at: row.observedAt === true ? this.now() : new Date(row.at),
+        text: row.text, fromMe: row.fromMe, name: contact.name || '' }, { historical: true });
       rows = await this.col('messages').find({ ...scope, jid: { $in: jids }, id: { $in: waIds } }).sort({ at: 1, _id: 1 }).toArray();
       await this.audit(scope, 'selected_messages_imported', jid);
     }
     if (rows.length !== waIds.length) fail('message_selection_not_found', 404);
+    if (requireObservedSource && rows.some(row => observed.get(row.id) !== !!row.fromMe)) fail('message_chat_identity_unverified', 409);
+    if ((await this.filterChatEvidence(scope, rows)).length !== rows.length) fail('message_chat_identity_unverified', 409);
     // Manual selection must use the same server-side transcription path as the
     // automatic queue.  Otherwise an audio selected from WhatsApp was added to
     // the draft with an empty string and the summary ignored it completely.
@@ -781,6 +873,7 @@ class SupportService {
     const destination = input.destination === 'new' ? 'new' : text(input.destination, 64);
     let draft = destination === 'new' ? null : await this.col('drafts').findOne({ _id: destination, ...scope, jid: { $in: jids }, state: { $ne: 'merged' } });
     if (destination !== 'new' && !draft) fail('draft_not_found', 404);
+    if (draft) await this.assertDraftChat(scope, draft);
     if (draft?.hubspot?.ticketId && !['followup', 'update'].includes(input.existingAction)) fail('saved_ticket_action_required', 409);
     const conflicts = await this.col('drafts').find({ ...scope, jid: { $in: jids }, state: { $ne: 'merged' }, ...(draft ? { _id: { $ne: draft._id } } : {}), messageIds: { $in: rows.map(row => row._id) } }, { projection: { _id: 1 } }).toArray();
     if (conflicts.length && input.reassign === true) {
@@ -790,6 +883,7 @@ class SupportService {
     if (!draft) {
       const _id = scopedId(scope, 'manual-draft', ...selectedIds.sort());
       draft = await this.col('drafts').findOne({ _id, ...scope });
+      if (draft) await this.assertDraftChat(scope, draft);
       if (!draft) {
         const contact = await this.col('contacts').findOne({ ...scope, jid });
         const memory = await this.col('memory').findOne({ ...scope, jid });
@@ -832,6 +926,7 @@ class SupportService {
     if (!Number.isInteger(revision) || revision < 1) fail('revision_required', 409);
     const current = await this.col('drafts').findOne({ _id: text(id, 64), ...scope });
     if (!current) fail('not_found', 404);
+    await this.assertDraftChat(scope, current);
     if (approve && current.suggestedFollowupIds?.length) fail('followup_existing_ticket', 409);
     if (current.state === 'merged') fail('draft_merged', 409);
     if (current.hubspot?.state === 'sending') fail('hubspot_delivery_in_progress', 409);
@@ -859,7 +954,7 @@ class SupportService {
     if (approve && current.mode === 'suggest') fail('suggestion_only', 409);
     if (approve && (!fields.subject || (!fields.company && !fields.companyId) || fields.proposedAction === 'review')) fail('approval_fields_required');
     const state = approve ? 'approved' : 'pending';
-    const result = await this.col('drafts').updateOne({ _id: id, ...scope, revision, state: { $ne: 'merged' }, 'hubspot.state': { $ne: 'sending' } }, {
+    const result = await this.col('drafts').updateOne({ _id: id, ...scope, revision, chatIdentityHold: { $exists: false }, state: { $ne: 'merged' }, 'hubspot.state': { $ne: 'sending' } }, {
       $set: { fields: this.vault.seal(fields, id), state, updatedAt: this.now() }, $inc: { revision: 1 },
       $push: { events: { action: approve ? 'approved' : 'edited', by: scope.userId, revision: revision + 1, ...(previousClosedDate !== fields.closedDate ? { closedDateChange: { from: previousClosedDate, to: fields.closedDate } } : {}), at: this.now() } },
     });

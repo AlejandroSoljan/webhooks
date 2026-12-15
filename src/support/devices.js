@@ -156,7 +156,15 @@ function createDeviceRouter({ getService, publicOrigin }) {
     for (let offset = 0; offset < req.body.messages.length; offset += 5) {
     await Promise.all(req.body.messages.slice(offset, offset + 5).map(async input => {
       await assertLease(s, ctx);
-      const message = { id: text(input.id, 200), jid: text(input.jid, 200), name: text(input.name || '', 200), fromMe: input.fromMe === true, at: new Date(input.at), text: input.contentTooLarge ? ' '.repeat(20001) : text(input.text || '', 20000), audio: input.audio || null, raw: input.raw ? text(input.raw, 64000) : null };
+      const jid = text(input.jid, 200);
+      const message = { id: text(input.id, 200), jid, observedJid: jid, source: 'baileys', name: text(input.name || '', 200), fromMe: input.fromMe === true, at: new Date(input.at), text: input.contentTooLarge ? ' '.repeat(20001) : text(input.text || '', 20000), audio: input.audio || null, raw: input.raw ? text(input.raw, 64000) : null };
+      if (message.raw) {
+        let parsed;
+        try { parsed = JSON.parse(message.raw); } catch { fail('message_chat_identity_unverified', 409); }
+        const key = parsed?.key;
+        if (key?.remoteJid !== jid || key?.id !== message.id || !!key.fromMe !== message.fromMe)
+          fail('message_chat_identity_unverified', 409);
+      }
       await s.ingest(ctx.scope, message, { historical: input.historical === true || message.at < ctx.device.approvedAt });
     }));
     }
@@ -170,8 +178,20 @@ function createDeviceRouter({ getService, publicOrigin }) {
       if (!/^(?:[^@]+@(s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us)$/.test(jid) || !name) fail('invalid_contact');
       const aliases = input.aliases || [jid];
       if (!Array.isArray(aliases) || (jid.endsWith('@g.us') && aliases.length > 0) || aliases.length > 5 || aliases.some(id => typeof id !== 'string' || id.length > 200 || !/^[^@]+@(s\.whatsapp\.net|lid)$/.test(id))) fail('invalid_contact');
+      const binding = input.addressBinding;
+      if (binding && (!/^\d+@lid$/.test(binding.lid || '') || !/^\d+@s\.whatsapp\.net$/.test(binding.pn || '') ||
+        ![binding.lid, binding.pn].includes(jid) || ![binding.lid, binding.pn].every(id => id === jid || aliases.includes(id)))) fail('invalid_contact_binding');
       await assertLease(s, ctx);
-      await s.col('contacts').updateOne({ _id: scopedId(ctx.scope, 'contact', jid), ...ctx.scope }, { $set: { jid, name, aliases: [...new Set([jid, ...aliases])], source: 'whatsapp', updatedAt: s.now() } }, { upsert: true });
+      const filter = { _id: scopedId(ctx.scope, 'contact', jid), ...ctx.scope };
+      const contacts = s.col('contacts');
+      await contacts.updateOne(filter, { $set: { jid, name, aliases: [...new Set([jid, ...aliases])], source: 'whatsapp', updatedAt: s.now() } }, { upsert: true });
+      if (input.identityConflict === true) await contacts.updateOne(filter, { $set: { identityConflict: true } });
+      if (binding && input.identityConflict !== true) {
+        const counterpart = binding.lid === jid ? binding.pn : binding.lid;
+        const bound = await contacts.updateOne({ ...filter, $or: [{ verifiedAlias: { $exists: false } }, { verifiedAlias: counterpart }] },
+          { $set: { verifiedAlias: counterpart, verifiedIdentitySource: 'baileys-address-binding' } });
+        if (!bound.matchedCount) await contacts.updateOne(filter, { $set: { identityConflict: true } });
+      }
     }
     return { accepted: req.body.contacts.length };
   }));

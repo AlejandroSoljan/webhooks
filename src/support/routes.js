@@ -65,7 +65,11 @@ function createRouter({ getService, hubspotFactory = token => new HubSpotContrac
   router.post('/drafts/:id/approve', route((req, s, scope) => s.editDraft(scope, req.params.id, req.body.revision, {}, true)));
   router.post('/drafts/:id/acknowledge-source', route(async (req, s, scope) => {
     if (!Number.isInteger(req.body.revision)) fail('revision_required', 409);
-    const result = await s.col('drafts').updateOne({ _id: text(req.params.id, 64), ...scope, revision: req.body.revision, 'hubspot.state': { $nin: ['sending', 'uncertain'] }, state: { $ne: 'merged' }, reconciliationRequired: { $ne: true } }, { $set: { sourceChanged: false, state: 'pending', updatedAt: s.now() }, $inc: { revision: 1 }, $push: { events: { action: 'source_reviewed', at: s.now(), by: scope.userId } } });
+    const id = text(req.params.id, 64);
+    const draft = await s.col('drafts').findOne({ _id: id, ...scope, state: { $ne: 'merged' } });
+    if (!draft) fail('not_found', 404);
+    await s.assertDraftChat(scope, draft);
+    const result = await s.col('drafts').updateOne({ _id: id, ...scope, revision: req.body.revision, chatIdentityHold: { $exists: false }, 'hubspot.state': { $nin: ['sending', 'uncertain'] }, state: { $ne: 'merged' }, reconciliationRequired: { $ne: true } }, { $set: { sourceChanged: false, state: 'pending', updatedAt: s.now() }, $inc: { revision: 1 }, $push: { events: { action: 'source_reviewed', at: s.now(), by: scope.userId } } });
     if (!result.matchedCount) fail('revision_conflict_or_reconciliation_required', 409);
     return { revision: req.body.revision + 1 };
   }));

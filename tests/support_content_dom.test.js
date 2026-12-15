@@ -5,19 +5,20 @@ const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 const source = fs.readFileSync(require.resolve('../extensions/whatsapp-support/content.js'), 'utf8');
 const matcher = fs.readFileSync(require.resolve('../extensions/whatsapp-support/matcher.js'), 'utf8');
+const bridge = fs.readFileSync(require.resolve('../extensions/whatsapp-support/contacts-main.js'), 'utf8');
 const pause = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 async function mount(serverMessages = []) {
-  const dom = new JSDOM(`<div id="main"><header><span dir="auto">Tecnoaplicaciones Magali</span></header><div data-id="unrelated"></div><section id="messages">
+  const dom = new JSDOM(`<div id="main"><header data-jid="123@lid"><span dir="auto">Tecnoaplicaciones Magali</span></header><div data-id="unrelated"></div><section id="messages">
     <div role="row" data-id="false_123@lid_AUDIO000001"><div class="message-in"><span data-icon="audio-play"></span></div></div>
     <div role="row" data-id="true_123@lid_AUDIO000002"><div class="message-out"><span data-icon="audio-play"></span></div></div>
     <div role="row" data-id="false_123@lid_TEXT0000001"><div class="message-in"><div data-pre-plain-text="[15:33, 14/9/2026] Magali: "><span class="selectable-text">Ahora sí</span></div></div></div>
     </section><div id="composer"><footer><input></footer></div></div>`, { url: 'https://web.whatsapp.com/', runScripts: 'outside-only', pretendToBeVisual: true });
   const calls = [], w = dom.window;
-  w.chrome = { runtime: { id: 'test', sendMessage: async message => {
+  w.chrome = { runtime: { id: 'test', onMessage: { addListener(listener) { w.fixtureIncoming = listener; } }, sendMessage: async message => {
     calls.push(message);
-    if (message.action === 'INDEX') return { data: { owner: 'ALSO:also', chats: [], knownChats: [] } };
+    if (message.action === 'INDEX') return { data: { owner: 'ALSO:also', ownJid: '5491111111111@s.whatsapp.net', chats: [], knownChats: [] } };
     if (message.action === 'ACTIVE_CONTEXT') return { data: { jid: '999@lid', name: 'Otro contacto' } };
-    if (message.action === 'MESSAGES') return { data: { tasks: [], messages: serverMessages } };
+    if (message.action === 'MESSAGES') return { data: { jid: message.jid, tasks: [], messages: serverMessages.map(row => ({ jid: message.jid, ...row })) } };
     return { ok: true };
   } }, storage: { onChanged: { addListener(listener) { w.fixtureStorageChanged = listener; } } } };
   w.alert = text => { throw new Error(text); };
@@ -43,17 +44,87 @@ test('replacing WhatsApp main keeps selection controls usable without pending ta
   } finally { dom.window.close(); }
 });
 
-test('repeated address-book snapshots reuse one indexed contact instead of growing memory', async () => {
-  const { dom, w } = await mount();
+test('bare WhatsApp row IDs require a server-verified key and reject a prior chat during a switch', async () => {
+  const { dom, w, calls } = await mount();
   try {
-    const original=w.AsistoMatch.indexContacts, sizes=[];
-    w.AsistoMatch.indexContacts=rows=>{if(rows.some(r=>r.name==='Agenda fixture')) sizes.push(rows.length);return original(rows);};
-    const publish=aliases=>w.dispatchEvent(new w.MessageEvent('message',{source:w,origin:w.location.origin,data:{source:'asisto-whatsapp-contacts-v1',contacts:[{name:'Agenda fixture',aliases}]}}));
-    for(let i=0;i<100;i++) publish(['123@lid','5491111111111@s.whatsapp.net']);
-    await pause();
-    assert.deepEqual(sizes,[1]);
-    publish(['123@lid','5491111111111@s.whatsapp.net']);await pause();
-    assert.deepEqual(sizes,[1]);
+    const originalSend = w.chrome.runtime.sendMessage;
+    const keys = { BARE00000001: 'false_123@lid_BARE00000001', BARE00000002: 'true_456@lid_BARE00000002',
+      BARE00000003: 'false_789@lid_BARE00000003' };
+    w.chrome.runtime.sendMessage = async message => {
+      if (message.action === 'INDEX') {
+        const result = await originalSend(message);
+        result.data.knownChats = [{ jid:'5491100000000@s.whatsapp.net', name:'Tercer contacto', count:1 }];
+        return result;
+      }
+      if (message.action === 'MESSAGE_KEYS') return { data: { keys: message.ids.map(id => [id, keys[id]]),
+        aliases: { '789@lid': ['789@lid','5491100000000@s.whatsapp.net'] } } };
+      if (message.action === 'MESSAGES' && message.jid === '456@lid') {
+        calls.push(message);
+        return { data: { jid: message.jid, excluded: true, tasks: [], messages: [] } };
+      }
+      return originalSend(message);
+    };
+    const section = w.document.querySelector('#messages');
+    const row = w.document.createElement('div');
+    row.dataset.id = 'BARE00000001';
+    row.innerHTML = '<div data-pre-plain-text="[15:33, 14/9/2026] Tecnoaplicaciones Magali: "><span class="selectable-text">Revisar sistema</span></div>';
+    section.replaceChildren(row);
+    await pause(500);
+    assert.equal(w.document.querySelectorAll('.asisto-message-control input').length, 1);
+    const heading = w.document.querySelector('#main header');
+    heading.dataset.jid = '456@lid';
+    heading.querySelector('span').textContent = 'Segundo contacto';
+    await pause(500);
+    assert.equal(w.document.querySelectorAll('.asisto-message-control input').length, 0);
+    assert.equal(calls.some(call => call.action === 'MESSAGES' && call.jid === '456@lid'), false);
+    const next = row.cloneNode(true);
+    next.dataset.id = 'BARE00000002';
+    row.replaceWith(next);
+    await pause(500);
+    assert.equal(w.document.querySelectorAll('.asisto-message-control input').length, 0);
+    assert.match(w.document.querySelector('.asisto-capture-notice').textContent, /excluido/);
+    assert.ok(calls.some(call => call.action === 'MESSAGES' && call.jid === '456@lid'));
+    const third = row.cloneNode(true);
+    third.dataset.id = 'BARE00000003';
+    delete heading.dataset.jid;
+    heading.querySelector('span').textContent = 'Tercer contacto';
+    const sidebar = w.document.createElement('div');
+    sidebar.id = 'pane-side';
+    sidebar.innerHTML = '<div aria-selected="true"><span dir="auto">Tercer contacto</span></div>';
+    w.document.body.append(sidebar);
+    w.fixturePoll();
+    next.replaceWith(third);
+    await pause(500);
+    assert.equal(w.document.querySelector('.asisto-capture-notice'), null);
+    assert.equal(w.document.querySelectorAll('.asisto-message-control input').length, 1);
+    assert.ok(calls.some(call => call.action === 'MESSAGES' && call.jid === '789@lid'));
+  } finally { dom.window.close(); }
+});
+
+test('the WhatsApp bridge accepts the live device number and rejects conflicting self numbers', async () => {
+  const dom = new JSDOM('', { url: 'https://web.whatsapp.com/', runScripts: 'outside-only' });
+  const w = dom.window, replies = [];
+  try {
+    const pn = '5491111111111';
+    const prefs = { getMaybeMeDevicePn: () => ({ _serialized: `${pn}:4@c.us` }) };
+    const socket = { state: 'CONNECTED' };
+    w.require = name => ({ WAWebUserPrefsMeUser: prefs, WAWebSocketModel: { Socket: socket } })[name];
+    w.postMessage = data => { if (data.nonce) replies.push(data.ownJid); };
+    w.eval(bridge);
+    const request = () => w.dispatchEvent(new w.MessageEvent('message', { source: w, origin: w.location.origin,
+      data: { source: 'asisto-whatsapp-self-v1', request: true, nonce: '12345678-1234-1234-1234-123456789abc' } }));
+    request();
+    prefs.getMeUser = () => '5492222222222@c.us';
+    request();
+    delete prefs.getMeUser;
+    socket.state = { observedByWhatsApp: true };
+    request();
+    w.document.body.innerHTML = '<div id="pane-side"><div role="row"></div></div>';
+    request();
+    socket.state = 'UNPAIRED';
+    request();
+    assert.deepEqual(replies, [`${pn}@s.whatsapp.net`, '', '', `${pn}@s.whatsapp.net`, '']);
+    await pause(0);
   } finally { dom.window.close(); }
 });
 
@@ -82,7 +153,7 @@ test('overlapping refreshes share one message request and keep selected evidence
     w.fixtureStorageChanged({contactControlUpdated:{}},'session');
     w.fixtureStorageChanged({contactControlUpdated:{}},'session');
     await pause();assert.equal(requests,1);
-    finish({data:{tasks:[],messages:[]}});await pause();
+    finish({data:{jid:'123@lid',tasks:[],messages:[]}});await pause();
     assert.equal(check.checked,true);
     w.document.querySelector('.asisto-message-toolbar .primary').click();await pause();
     assert.equal(calls.find(call=>call.action==='ASSIGN_MESSAGES').selectedMessages.length,1);
@@ -112,7 +183,7 @@ test('polling refreshes the open panel only when the current chat pending tasks 
     w.chrome.runtime.sendMessage = message => {
       if (message.action !== 'MESSAGES') return original(message);
       if (message.jid === '123@lid' && pending === null) return new Promise(resolve => { finishOldChat = resolve; });
-      return Promise.resolve({ data: { tasks: pending || [], messages: [] } });
+      return Promise.resolve({ data: { jid: message.jid, tasks: pending || [], messages: [] } });
     };
     const updates = () => calls.filter(call => call.action === 'TASKS_UPDATED').map(call => call.jid);
     w.fixturePoll(); await pause();
@@ -126,9 +197,10 @@ test('polling refreshes the open panel only when the current chat pending tasks 
 
     pending = null; w.fixturePoll(); await pause();
     for (const row of w.document.querySelectorAll('#messages [data-id]')) row.dataset.id = row.dataset.id.replace('123@lid', '456@lid');
+    w.document.querySelector('#main header').dataset.jid = '456@lid';
     w.document.querySelector('#main header span').textContent = 'Cliente nuevo';
     await pause();
-    finishOldChat({ data: { tasks: [{ ...task, updatedAt: '3' }], messages: [] } });
+    finishOldChat({ data: { jid:'123@lid', tasks: [{ ...task, updatedAt: '3' }], messages: [] } });
     await pause();
     assert.deepEqual(updates(), ['123@lid', '123@lid'], 'late responses cannot refresh the former chat');
     pending = [task]; w.fixturePoll(); await pause();
@@ -151,7 +223,6 @@ test('polling asks the agent once for exact missing recent audio in the active c
     incoming.setAttribute('data-pre-plain-text', stamp);
     outgoing.setAttribute('data-pre-plain-text', stamp);
     for (const [key, date] of [
-      ['false_456@lid_OTHERCHAT01', stamp],
       ['false_123@lid_NOAUDIODATE', ''],
       ['false_123@lid_PASTAUDIO01', '[10:00, 01/01/2020] Cliente: '],
     ]) {
@@ -182,7 +253,8 @@ test('playable and downloadable voice notes are queued visually in both directio
     assert.ok(recovery);
     assert.deepEqual(Array.from(recovery.messages, row => row.id).sort(), ['AUDIO000001', 'AUDIO000002']);
     for (const id of ['AUDIO000001', 'AUDIO000002']) {
-      const mark = w.document.querySelector('.asisto-message-control[data-asisto-message-id="' + id + '"] input');
+      const fullKey = messages.querySelector('[data-id$="_' + id + '"]').dataset.id;
+      const mark = w.document.querySelector('.asisto-message-control[data-asisto-message-id="' + fullKey + '"] input');
       assert.equal(mark.checked, false);
       assert.equal(mark.indeterminate, true);
       assert.match(mark.title, /pendiente de recuperar/);
@@ -207,6 +279,7 @@ test('group audio recovery requires the exact incoming participant when WhatsApp
         row.setAttribute('data-pre-plain-text', stamp);
         return row;
       });
+    w.document.querySelector('#main header').dataset.jid = group;
     w.document.querySelector('#main header span').textContent = 'Equipo fixture';
     messages.replaceChildren(...rows);
     await pause();
@@ -216,23 +289,6 @@ test('group audio recovery requires the exact incoming participant when WhatsApp
       { id: 'GROUPAUDIO01', jid: group, fromMe: false, participant: '54912345@s.whatsapp.net', at: audioAt.toISOString() },
       { id: 'GROUPAUDIO03', jid: group, fromMe: true, at: audioAt.toISOString() },
     ]);
-  } finally { dom.window.close(); }
-});
-
-test('agenda and visible-name caches do not trigger repeated contact synchronization', async () => {
-  const { dom, w } = await mount();
-  try {
-    const original=w.chrome.runtime.sendMessage;let syncs=0;
-    w.chrome.runtime.sendMessage=async message=>{
-      if(message.action==='INDEX') return {data:{owner:'ALSO:also',chats:[{jid:'123@lid',name:'Tecnoaplicaciones Magali',count:1}],knownChats:[]}};
-      if(message.action==='CONTACTS'){syncs++;return {data:{saved:true}};}
-      return original(message);
-    };
-    w.fixtureStorageChanged({contactControlUpdated:{}},'session');await pause();
-    w.dispatchEvent(new w.MessageEvent('message',{source:w,origin:w.location.origin,data:{source:'asisto-whatsapp-contacts-v1',contacts:[{name:'Agenda personal',aliases:['123@lid']}]}}));
-    await pause();await pause();await pause();
-    w.fixtureStorageChanged({contactControlUpdated:{}},'session');await pause();await pause();
-    assert.equal(syncs,1);
   } finally { dom.window.close(); }
 });
 
@@ -272,6 +328,8 @@ test('nested composer shows selection actions and every message type has one ali
     bar.querySelector('.primary').click(); await pause();
     const request = calls.find(call => call.action === 'ASSIGN_MESSAGES');
     assert.equal(request.jid, '123@lid'); assert.equal(request.selectedMessages[0].text, 'Ahora sí');
+    assert.equal(request.selectedMessages[0].sourceKey, 'false_123@lid_TEXT0000001');
+    assert.equal(request.selectedMessages[0].sourceJid, '123@lid');
     assert.ok(calls.findIndex(call => call.action === 'OPEN') < calls.findIndex(call => call.action === 'ASSIGN_MESSAGES'));
     assert.equal(w.document.querySelector('.asisto-message-toolbar'), null);
   } finally { dom.window.close(); }
@@ -280,6 +338,7 @@ test('changing the visible chat clears the previous selection and publishes its 
   const { dom, w, calls } = await mount();
   try {
     w.document.querySelector('.asisto-message-control input').click();
+    w.document.querySelector('header').dataset.jid = '456@lid';
     w.document.querySelector('header span').textContent = 'Nuevo contacto';
     w.document.querySelector('#messages').innerHTML = '<div data-id="false_456@lid_OTHER000001" class="message-in">Nuevo mensaje</div>';
     await pause();
@@ -301,6 +360,7 @@ test('contact help tooltip never replaces the visible chat name', async () => {
 test('a new header appearing before its messages does not retain the former contact', async () => {
   const { dom, w, calls } = await mount();
   try {
+    w.document.querySelector('header').dataset.jid = '456@lid';
     w.document.querySelector('header span').textContent = 'CONFORMA SRL Romina';
     await pause();
     assert.equal(calls.filter(call => call.action === 'SET_CONTEXT').at(-1).jid, '');
@@ -310,21 +370,83 @@ test('a new header appearing before its messages does not retain the former cont
     assert.equal(calls.filter(call => call.action === 'SET_CONTEXT').at(-1).jid, '456@lid');
   } finally { dom.window.close(); }
 });
-test('a visible message without a WhatsApp DOM id is selectable and sends readable evidence', async () => {
+test('a second refresh during a split chat switch cannot relabel or capture the former chat', async () => {
   const { dom, w, calls } = await mount();
   try {
-    const row = w.document.querySelector('[data-id="false_123@lid_TEXT0000001"]');
-    row.removeAttribute('data-id');
+    const header = w.document.querySelector('header'), rows = w.document.querySelector('#messages');
+    w.document.querySelector('.asisto-message-control input').click();
+    const staleSubmit = w.document.querySelector('.asisto-message-toolbar .primary');
+    const before = calls.length;
+    let notice = '';
+    w.alert = message => { notice = message; };
+    header.removeAttribute('data-jid');
+    header.querySelector('span').textContent = 'Transcur';
+    staleSubmit.click();
+    assert.match(notice, /termine de cargar la conversación/);
     await pause();
-    const controls = [...w.document.querySelectorAll('.asisto-message-control input')];
-    assert.equal(controls.length, 3);
-    assert.equal(controls[2].disabled, false);
-    controls[2].click();
-    w.document.querySelector('.asisto-message-toolbar .primary').click(); await pause();
-    const request = calls.find(call => call.action === 'ASSIGN_MESSAGES');
-    assert.match(request.messageIds[0], /^asisto-local-/);
-    assert.equal(request.selectedMessages[0].text, 'Ahora sí');
-    assert.equal(request.selectedMessages[0].at, new Date('2026-09-14T15:33:00').toISOString());
+    w.fixtureStorageChanged({ contactControlUpdated: {} }, 'session');
+    await pause();
+    assert.equal(calls.filter(call => call.action === 'SET_CONTEXT').at(-1).jid, '');
+    assert.equal(calls.filter(call => call.action === 'SET_CONTEXT').at(-1).name, 'Transcur');
+    assert.equal(w.document.querySelectorAll('.asisto-message-control').length, 0);
+    assert.equal(calls.slice(before).some(call => ['CONTACT','CONTACTS','MESSAGES','ASSIGN_MESSAGES','CAPTURE_VISIBLE'].includes(call.action)), false);
+
+    const orphan = rows.lastElementChild;
+    orphan.removeAttribute('data-id');
+    orphan.querySelector('[data-pre-plain-text]').setAttribute('data-pre-plain-text', audioStamp(new Date()));
+    rows.replaceChildren(orphan);
+    await pause(1550);
+    assert.equal(calls.slice(before).some(call => call.action === 'CAPTURE_VISIBLE'), false);
+
+    header.dataset.jid = '456@lid';
+    const rightful = orphan.cloneNode(true);
+    rightful.dataset.id = 'false_456@lid_TRANS000001';
+    rightful.querySelector('.selectable-text').textContent = 'Mensaje correcto de Transcur';
+    rows.append(rightful);
+    await pause(1800);
+    assert.equal(w.document.querySelectorAll('.asisto-message-control').length, 1);
+    const accepted = calls.slice(before).find(call => call.action === 'CAPTURE_VISIBLE');
+    assert.equal(accepted.jid, '456@lid');
+    assert.deepEqual(Array.from(accepted.messages, row => [row.sourceKey, row.sourceJid, row.text]), [
+      ['false_456@lid_TRANS000001', '456@lid', 'Mensaje correcto de Transcur'],
+    ]);
+  } finally { dom.window.close(); }
+});
+test('a keyed chat remains frozen when one mounted row comes from a different JID', async () => {
+  const { dom, w, calls } = await mount();
+  try {
+    const rows = w.document.querySelector('#messages');
+    const foreign = rows.lastElementChild.cloneNode(true);
+    foreign.dataset.id = 'false_456@lid_OTHER000001';
+    rows.append(foreign);
+    await pause();
+    assert.equal(calls.filter(call => call.action === 'SET_CONTEXT').at(-1).jid, '');
+    assert.equal(w.document.querySelectorAll('.asisto-message-control').length, 0);
+    foreign.remove(); await pause();
+    assert.equal(calls.filter(call => call.action === 'SET_CONTEXT').at(-1).jid, '123@lid');
+  } finally { dom.window.close(); }
+});
+test('a WhatsApp line change invalidates the same exact chat before later actions', async () => {
+  const { dom, w, calls } = await mount();
+  try {
+    const old = calls.find(call => call.action === 'SET_CONTEXT');
+    const post = w.postMessage.bind(w);
+    let ownJid = '5491111111111@s.whatsapp.net';
+    const nonces = new Set();
+    w.postMessage = (message, origin) => {
+      if (message.source !== 'asisto-whatsapp-self-v1' || !message.request) return post(message, origin);
+      nonces.add(message.nonce);
+      w.dispatchEvent(new w.MessageEvent('message', { source:w, origin,
+        data:{ source:message.source, nonce:message.nonce, ownJid },
+      }));
+    };
+    const verify = () => new Promise(resolve => assert.equal(w.fixtureIncoming({ ...old, action:'VERIFY_CHAT_CONTEXT' }, { id:'test' }, resolve), true));
+    assert.equal((await verify()).active, true);
+    ownJid = '5492222222222@s.whatsapp.net';
+    assert.equal((await verify()).active, false);
+    assert.equal(nonces.size, 2);
+    assert.equal(calls.filter(call => call.action === 'SET_CONTEXT').at(-1).jid, '');
+    assert.equal(w.document.querySelectorAll('.asisto-message-control').length, 0);
   } finally { dom.window.close(); }
 });
 test('visible recent messages from both sides are automatically sent to the analyzer as a batch', async () => {
@@ -368,7 +490,6 @@ test('selection and its evidence survive scrolling, remounting and refreshes', a
   try {
     const section = w.document.querySelector('#messages');
     const row = section.lastElementChild;
-    row.removeAttribute('data-id'); await pause();
     let check = [...w.document.querySelectorAll('.asisto-message-control input')].at(-1);
     check.click(); const id = section.lastElementChild.dataset.asistoMessageId;
     const sameCheck = [...w.document.querySelectorAll('.asisto-message-control input')].at(-1);
@@ -384,7 +505,7 @@ test('selection and its evidence survive scrolling, remounting and refreshes', a
     section.lastElementChild.remove(); await pause();
     w.document.querySelector('.asisto-message-toolbar .primary').click(); await pause();
     const request = calls.find(call => call.action === 'ASSIGN_MESSAGES');
-    assert.deepEqual([...request.messageIds], [id]);
+    assert.deepEqual([...request.messageIds], ['TEXT0000001']);
     assert.equal(request.selectedMessages[0].text, 'Ahora sí');
   } finally { dom.window.close(); }
 });
@@ -392,7 +513,7 @@ test('selecting media without text or an exposed date includes honest evidence w
   const { dom, w, calls } = await mount();
   try {
     const row = w.document.querySelector('[data-id="false_123@lid_AUDIO000001"]');
-    row.removeAttribute('data-id'); await pause();
+    assert.ok(row.dataset.id);
     w.document.querySelector('.asisto-message-control input').click();
     w.document.querySelector('.asisto-message-toolbar .primary').click(); await pause();
     const request = calls.find(call => call.action === 'ASSIGN_MESSAGES');
@@ -405,7 +526,7 @@ test('an audio stays selected when its transcription appears after the click', a
   const { dom, w, calls } = await mount();
   try {
     const section = w.document.querySelector('#messages'), row = section.firstElementChild;
-    row.removeAttribute('data-id'); row.querySelector('.message-in').append(w.document.createTextNode(' 0:34 15:29'));
+    row.querySelector('.message-in').append(w.document.createTextNode(' 0:34 15:29'));
     await pause();
     w.document.querySelector(`.asisto-message-control[data-asisto-message-id="${row.dataset.asistoMessageId}"] input`).click();
     const id = row.dataset.asistoMessageId;
@@ -420,23 +541,11 @@ test('an audio stays selected when its transcription appears after the click', a
     assert.match(calls.find(call => call.action === 'ASSIGN_MESSAGES').selectedMessages[0].text, /período contable/);
   } finally { dom.window.close(); }
 });
-test('an audio without a DOM id uses the Baileys id by duration and direction', async () => {
-  const { dom, w, calls } = await mount([{ waId: 'SERVER_AUDIO_ID', at: '2026-09-14T18:29:00.000Z', fromMe: false, audio: true, seconds: 34, assignments: [] }]);
-  try {
-    const row = w.document.querySelector('[data-id="false_123@lid_AUDIO000001"]');
-    row.removeAttribute('data-id'); row.querySelector('.message-in').append(w.document.createTextNode(' 0:34 15:29'));
-    await pause();
-    assert.equal(row.dataset.asistoMessageId, 'SERVER_AUDIO_ID');
-    w.document.querySelector('.asisto-message-control[data-asisto-message-id="SERVER_AUDIO_ID"] input').click();
-    w.document.querySelector('.asisto-message-toolbar .primary').click(); await pause();
-    assert.deepEqual([...calls.find(call => call.action === 'ASSIGN_MESSAGES').messageIds], ['SERVER_AUDIO_ID']);
-  } finally { dom.window.close(); }
-});
 test('an assigned message is visually distinct and can still be selected and deselected', async () => {
   const assigned = [{ waId: 'TEXT0000001', at: '2026-09-14T15:33:00.000Z', fromMe: false, audio: false, assignments: [{ draftId: 'draft-1', shortId: '1', subject: 'Revisar factura', status: 'pending' }] }];
   const { dom, w } = await mount(assigned);
   try {
-    const check = w.document.querySelector('.asisto-message-control[data-asisto-message-id="TEXT0000001"] input');
+    const check = w.document.querySelector('.asisto-message-control[data-asisto-message-id="false_123@lid_TEXT0000001"] input');
     assert.equal(check.checked, false);
     assert.equal(check.indeterminate, true);
     check.click(); await pause();

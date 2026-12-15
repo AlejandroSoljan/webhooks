@@ -147,6 +147,21 @@ test('WhatsApp contact sync is owner-scoped and cannot replace a manual contact'
   assert.equal(await service.col('contacts').countDocuments(b), 0);
   assert.equal((await call('/contacts', { contacts: [{ jid: '123@g.us', name: 'Grupo' }] }, headers)).status, 400);
 });
+test('only a reciprocal device binding can link a phone and LID, and a competing claim closes the link', async () => {
+  const { contactDirectory } = require('../src/support/chat_identity');
+  const headers = await register('a'); await call('/heartbeat', {}, headers);
+  await call('/session', { state: 'connected', number: '5491111111111@s.whatsapp.net' }, headers);
+  const pn = '5491234567890@s.whatsapp.net', lid = '123@lid', otherLid = '456@lid';
+  const binding = { pn, lid };
+  const row = (jid, addressBinding = binding) => ({ jid, name: 'Contacto', aliases: [addressBinding.pn, addressBinding.lid], addressBinding });
+  const aliases = async () => (await contactDirectory(service, a, [pn]))(pn).aliases;
+  assert.equal((await call('/contacts', { contacts: [row(pn)] }, headers)).status, 200);
+  assert.deepEqual(await aliases(), [pn]);
+  assert.equal((await call('/contacts', { contacts: [row(lid)] }, headers)).status, 200);
+  assert.deepEqual(await aliases(), [pn, lid]);
+  assert.equal((await call('/contacts', { contacts: [row(otherLid, { pn, lid: otherLid })] }, headers)).status, 200);
+  assert.deepEqual(await aliases(), [pn]);
+});
 test('maintenance is throttled while newly queued work still runs immediately', async () => {
   const headers = await register('a'); await call('/heartbeat', {}, headers);
   const originals = Object.fromEntries(['runOne','repairUnassigned','repairGrouping','repairTitle'].map(key => [key, service[key]]));

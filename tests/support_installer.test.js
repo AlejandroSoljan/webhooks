@@ -24,7 +24,7 @@ test('combined Windows installer includes Baileys and the Chrome extension witho
   assert.match(installer, /127\.0\.0\.1:17658\/pairing/);
   assert.match(installer, /agent-error\.log/);
   assert.match(installer, /Autorizar Asisto\.txt/);
-  assert.match(installer, /https:\/\/asistobot\.com\.ar\/ui\/support\?device=/);
+  assert.match(installer, /https:\/\/asistobot\.com\.ar\/admin\/wweb\?device=/);
   assert.match(installer, /Start-Process \$authorizationUrl/);
   assert.match(launcher, /Esta ventana permanecera abierta/);
   assert.match(launcher, /pause/);
