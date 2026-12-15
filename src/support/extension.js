@@ -6,44 +6,18 @@ const { scopeOf, scopedId, hash, text, excluded, fail, SupportError, TASK_CHOICE
 const { HubSpotContract } = require('./hubspot');
 const { hubspotCredential, tenantSuffix } = require('./hubspot_config');
 const { SupportMail } = require('./mail');
-
-const personalJid = /^\d+@(lid|s\.whatsapp\.net)$/;
-async function contactDirectory(service, scope, jids) {
-  const names = new Map(), links = new Map();
-  const rowsFor = ids => service.col('contacts').find({ ...scope, $or: [{ jid: { $in: ids } }, { aliases: { $in: ids } }] }, { projection: { jid: 1, name: 1, aliases: 1 } }).toArray();
-  const link = (jid, alias) => {
-    if (!links.has(jid)) links.set(jid, new Set());
-    links.get(jid).add(alias);
-  };
-  const addRows = rows => {
-    for (const row of rows) {
-      if (row.name && !names.has(row.jid)) names.set(row.jid, row.name);
-      const kind = personalJid.exec(row.jid)?.[1];
-      if (!kind) continue;
-      for (const alias of Array.isArray(row.aliases) ? row.aliases : []) {
-        const aliasKind = personalJid.exec(alias)?.[1];
-        if (!aliasKind || aliasKind === kind) continue;
-        link(row.jid, alias);
-        link(alias, row.jid);
-      }
-    }
-  };
-  if (jids.length) addRows(await rowsFor(jids));
-  // A record keyed by the opposite WhatsApp ID may name this contact or
-  // reveal a conflicting pair. Do not merge ambiguous identities transitively.
-  const requested = new Set(jids);
-  const counterparts = [...links.keys()].filter(jid => !requested.has(jid));
-  if (counterparts.length) addRows(await rowsFor(counterparts));
-  return jid => {
-    const possible = links.get(jid);
-    const alias = possible?.size === 1 ? possible.values().next().value : '';
-    const aliases = alias && links.get(alias)?.size === 1 ? [jid, alias] : [jid];
-    const labels = aliases.map(id => names.get(id) || '');
-    return { aliases, labels, name: labels.find(Boolean) || '' };
-  };
-}
+const { whatsappNumber } = require('./devices');
+const { contactDirectory, parseSourceKey, validChatJid } = require('./chat_identity');
 
 const contactExcluded = (contact, config) => contact.aliases.some((jid, index) => excluded({ jid, name: contact.labels[index] || contact.name }, config));
+const pendingDraft = row => row.state !== 'ignored' && (row.hubspot?.state !== 'saved' ||
+  row.hubspot.pendingFollowup || row.sourceChanged || row.reconciliationRequired);
+const identityRoute = /^\/(?:index|messages|drafts|contact-control|hubspot\/(?:company|company-contacts|search|mail-contacts))(?:\/|$)/i;
+function countByChat(rows) {
+  const counts = new Map();
+  for (const row of rows) counts.set(row.jid, (counts.get(row.jid) || 0) + 1);
+  return [...counts].map(([jid, count]) => ({ jid, count }));
+}
 
 function createExtensionRouter({ getService, hubspotFactory = token => new HubSpotContract(token), mailFactory = service => new SupportMail(service), env = process.env }) {
   const router = express.Router();
@@ -69,13 +43,29 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
         try { grant = req.service.vault.open(JSON.parse(Buffer.from(req.headers['x-asisto-extension'] || '', 'base64url').toString()), 'extension-csrf'); } catch { fail('extension_session_expired', 403); }
         if (grant.origin !== req.extensionOrigin || grant.tenantId !== req.scope.tenantId || grant.userId !== req.scope.userId || grant.expires <= Date.now()) fail('extension_session_expired', 403);
       }
+      if (identityRoute.test(req.path)) {
+        if (req.headers['x-asisto-chat-identity'] !== '1') fail('chat_identity_upgrade_required', 409);
+        const line = /^(\d{7,15})@s\.whatsapp\.net$/.exec(req.headers['x-asisto-whatsapp-line'] || '')?.[1];
+        if (!line) fail('whatsapp_chat_line_unverified', 409);
+        const tenant = await req.service.db.collection('tenant_config').findOne(
+          { _id: req.scope.tenantId }, { projection: { numero: 1, telefono: 1 } }
+        );
+        if (line !== whatsappNumber(tenant?.numero || tenant?.telefono)) fail('whatsapp_chat_line_unverified', 409);
+      }
       next();
     } catch (error) { next(error); }
   });
   const route = fn => async (req, res, next) => { try { res.json(await fn(req, req.service, req.scope)); } catch (error) { next(error); } };
-  const rowFor = async (s, scope, id) => {
+  const rowFor = async (req, s, scope, id = req.params.id) => {
+    const jid = ['GET', 'HEAD'].includes(req.method) ? req.query.jid : req.body?.jid;
+    if (!validChatJid(jid)) fail('chat_identity_required', 409);
     const row = await s.col('drafts').findOne({ _id: text(id, 64), ...scope, state: { $ne: 'merged' } });
     if (!row) fail('not_found', 404);
+    if (row.jid !== jid) {
+      const contactFor = await contactDirectory(s, scope, [jid]);
+      if (!contactFor(jid).aliases.includes(row.jid)) fail('not_found', 404);
+    }
+    await s.assertDraftChat(scope, row);
     return row;
   };
   const clientFor = async (s, scope) => {
@@ -99,8 +89,8 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
   router.get('/mail/settings', route(async (req,s,scope) => mailFactory(s).view(scope)));
   router.post('/mail/settings', route(async (req,s,scope) => mailFactory(s).save(scope,req.body)));
   router.post('/mail/verify', route(async (req,s,scope) => mailFactory(s).verify(scope)));
-  router.get('/drafts/:id/mail', route(async (req,s,scope) => { const row = await rowFor(s,scope,req.params.id); return mailFactory(s).history(scope,row._id); }));
-  router.post('/drafts/:id/mail', route(async (req,s,scope) => { const row = await rowFor(s,scope,req.params.id); return mailFactory(s).send(scope,row,req.body); }));
+  router.get('/drafts/:id/mail', route(async (req,s,scope) => { const row = await rowFor(req,s,scope); return mailFactory(s).history(scope,row._id); }));
+  router.post('/drafts/:id/mail', route(async (req,s,scope) => { const row = await rowFor(req,s,scope); return mailFactory(s).send(scope,row,req.body); }));
   const configuredOwner = async (s, scope, client) => {
     const config = await s.db.collection('tenant_config').findOne({ _id: scope.tenantId }, { projection: { hubspotOwnerId: 1, hubspot_owner_id: 1, hubspotOwnerTicketId: 1 } });
     const saved = text(config?.hubspotOwnerId || config?.hubspot_owner_id || '', 100);
@@ -116,33 +106,38 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     return { ...scope, username: req.user.username || '', csrf, choices: TASK_CHOICES };
   }));
   router.get('/index', route(async (req, s, scope) => {
-    const chats = await s.col('drafts').aggregate([{ $match: { ...scope, state: { $nin: ['merged', 'ignored'] }, $or: [{ 'hubspot.state': { $ne: 'saved' } }, { 'hubspot.pendingFollowup': true }, { sourceChanged: true }, { reconciliationRequired: true }] } }, { $group: { _id: '$jid', count: { $sum: 1 }, updatedAt: { $max: '$updatedAt' } } }, { $sort: { updatedAt: -1 } }, { $limit: 1001 }]).toArray();
-    const known = await s.col('drafts').aggregate([{ $match: { ...scope, state: { $ne: 'merged' } } }, { $group: { _id: '$jid', count: { $sum: 1 }, updatedAt: { $max: '$updatedAt' } } }, { $sort: { updatedAt: -1 } }, { $limit: 1001 }]).toArray();
-    const jids = [...new Set([...chats.slice(0, 1000), ...known.slice(0, 1000)].map(row => row._id))];
+    const drafts = await s.col('drafts').find({ ...scope, state: { $ne: 'merged' } }, {
+      projection: { jid: 1, messageIds: 1, state: 1, 'events.action': 1, 'hubspot.state': 1, 'hubspot.pendingFollowup': 1, sourceChanged: 1, reconciliationRequired: 1, chatIdentityHold: 1 },
+    }).sort({ updatedAt: -1 }).limit(3001).toArray();
+    const safe = await s.filterDraftChat(scope, drafts.slice(0, 3000));
+    const chats = countByChat(safe.filter(pendingDraft)), known = countByChat(safe);
+    const jids = known.map(row => row.jid);
     const contactFor = await contactDirectory(s, scope, jids);
     const names = new Map(jids.map(jid => [jid, contactFor(jid)]));
     const missing = jids.filter(jid => !names.get(jid).name);
     if (missing.length) {
-      const recent = await s.col('messages').aggregate([{ $match: { ...scope, jid: { $in: missing }, fromMe: false, name: { $nin: ['', null] } } }, { $sort: { at: -1 } }, { $group: { _id: '$jid', name: { $first: '$name' } } }]).toArray();
+      const recent = await s.col('messages').aggregate([{ $match: { ...scope, jid: { $in: missing }, fromMe: false, name: { $nin: ['', null] }, source: { $nin: ['whatsapp-web-visible', 'whatsapp-web-selection', 'baileys-visible-reconciled'] } } }, { $sort: { at: -1 } }, { $group: { _id: '$jid', name: { $first: '$name' } } }]).toArray();
       for (const row of recent) if (row.name) names.get(row._id).name = row.name;
     }
     const config = await s.config(scope);
-    const mapped = rows => rows.slice(0, 1000).filter(row => !contactExcluded(names.get(row._id), config)).map(row => {
-      const { name, aliases } = names.get(row._id);
-      return { jid: row._id, count: row.count, name, aliases };
+    const mapped = rows => rows.filter(row => !contactExcluded(names.get(row.jid), config)).slice(0, 1000).map(row => {
+      const { name, aliases } = names.get(row.jid);
+      return { ...row, name, aliases };
     });
-    return { chats: mapped(chats), knownChats: mapped(known), truncated: chats.length > 1000 || known.length > 1000 };
+    return { chats: mapped(chats), knownChats: mapped(known), truncated: drafts.length > 3000 || known.length > 1000 };
   }));
   router.get('/drafts', route(async (req, s, scope) => {
     const jid = text(req.query.jid, 200);
+    if (!validChatJid(jid)) fail('invalid_jid');
     const contactFor = await contactDirectory(s, scope, [jid]);
     const contact = contactFor(jid);
     if (contactExcluded(contact, await s.config(scope))) return [];
     const rows = await s.col('drafts').find({ ...scope, jid: { $in: contact.aliases }, state: { $nin: ['merged', 'ignored'] }, $or: [{ 'hubspot.state': { $ne: 'saved' } }, { 'hubspot.pendingFollowup': true }, { sourceChanged: true }, { reconciliationRequired: true }] }).sort({ updatedAt: -1 }).limit(100).toArray();
-    return rows.map(row => { const fields = s.vault.open(row.fields, row._id); return { id: row._id, subject: fields.subject || 'Tarea para revisar', contact: fields.contact || contact?.name || '', state: row.state, taskStatus: fields.status || 'Sin clasificar', status: row.state === 'ignored' ? 'discarded' : (row.hubspot?.pendingFollowup || row.sourceChanged || row.reconciliationRequired) ? 'pending' : row.hubspot?.ticketId ? 'saved' : 'pending', hubspot: row.hubspot || null }; });
+    return (await s.filterDraftChat(scope, rows)).map(row => { const fields = s.vault.open(row.fields, row._id); return { id: row._id, jid: row.jid, subject: fields.subject || 'Tarea para revisar', contact: fields.contact || contact?.name || '', state: row.state, taskStatus: fields.status || 'Sin clasificar', status: row.state === 'ignored' ? 'discarded' : (row.hubspot?.pendingFollowup || row.sourceChanged || row.reconciliationRequired) ? 'pending' : row.hubspot?.ticketId ? 'saved' : 'pending', hubspot: row.hubspot || null }; });
   }));
   router.get('/messages', route(async (req, s, scope) => {
     const jid = text(req.query.jid, 200);
+    if (!validChatJid(jid)) fail('invalid_jid');
     const contactFor = await contactDirectory(s, scope, [jid]);
     const contact = contactFor(jid);
     if (contactExcluded(contact, await s.config(scope))) return { jid, excluded: true, tasks: [], messages: [] };
@@ -154,8 +149,9 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
         { projection: { jid: 1, state: 1, completedAt: 1 } }).toArray(),
       s.col('sessions').findOne(scope, { projection: { historyResumeAt: 1 } }),
     ]);
+    const evidence = await s.filterChatEvidence(scope, rows);
     const jobsByJid = new Map(jobs.map(job => [job.jid, job]));
-    const audioIds = rows.filter(row => row.audio && !row.taskExcluded).map(row => row._id);
+    const audioIds = evidence.filter(row => row.audio && !row.taskExcluded).map(row => row._id);
     const audioJobs = audioIds.length ? await s.col('local_transcriptions').find({ ...scope, _id: { $in: audioIds } },
       { projection: { state: 1 } }).toArray() : [];
     const audioById = new Map(audioJobs.map(job => [job._id, job.state]));
@@ -169,124 +165,104 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
         return ['processing', 'failed'].includes(state) ? state : 'pending';
       } catch { return 'failed'; }
     };
-    const tasks = drafts.map(row => {
+    const tasks = (await s.filterDraftChat(scope, drafts)).map(row => {
       const fields = s.vault.open(row.fields, row._id);
       const status = row.state === 'ignored' ? 'discarded' : (row.hubspot?.pendingFollowup || row.sourceChanged || row.reconciliationRequired) ? 'pending' : row.hubspot?.ticketId ? 'saved' : 'pending';
-      return { id: row._id, shortId: row._id.slice(0, 6), subject: fields.subject || 'Tarea para revisar', taskStatus: fields.status || 'Sin clasificar', status, ticketId: row.hubspot?.ticketId || null, messageIds: row.messageIds || [], updatedAt: row.updatedAt || row.createdAt };
+      return { id: row._id, jid: row.jid, shortId: row._id.slice(0, 6), subject: fields.subject || 'Tarea para revisar', taskStatus: fields.status || 'Sin clasificar', status, ticketId: row.hubspot?.ticketId || null, messageIds: row.messageIds || [], updatedAt: row.updatedAt || row.createdAt };
     });
     const assignments = new Map();
     for (const task of tasks) for (const messageId of task.messageIds) {
       const list = assignments.get(messageId) || []; list.push({ draftId: task.id, shortId: task.shortId, subject: task.subject, status: task.status, ticketId: task.ticketId }); assignments.set(messageId, list);
     }
-    const messages = rows.map(row => {
+    const messages = evidence.map(row => {
       const assigned = assignments.get(row._id) || [];
       const job = jobsByJid.get(row.jid);
       const awaitingAnalysis = job && !row.taskExcluded && !assigned.length && s.liveEvidence(scope, row, session?.historyResumeAt) &&
         (!job.completedAt || row.receivedAt > job.completedAt);
       const analysis = awaitingAnalysis && ['pending', 'processing', 'failed'].includes(job.state) ? job.state : null;
-      return { waId: row.id, at: row.at, fromMe: !!row.fromMe, audio: !!row.audio, seconds: row.audio?.seconds || 0, queued: !!row.queued, analysis, audioStatus: statusOfAudio(row), assignments: assigned };
+      return { jid: row.jid, waId: row.id, at: row.at, fromMe: !!row.fromMe, audio: !!row.audio, seconds: row.audio?.seconds || 0, queued: !!row.queued, analysis, audioStatus: statusOfAudio(row), assignments: assigned };
     });
     return { jid, tasks: tasks.map(({ messageIds, ...task }) => task), messages };
   }));
   router.post('/messages/visible', route(async (req, s, scope) => {
-    const jid = text(req.body.jid, 200), name = text(req.body.name || '', 200);
-    if (!/^(?:[^@]+@(s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us)$/.test(jid)) fail('invalid_jid');
+    const jid = text(req.body.jid, 200);
+    if (!validChatJid(jid)) fail('invalid_jid');
     if (!Array.isArray(req.body.messages) || req.body.messages.length > 8) fail('invalid_visible_messages');
-    const contact = await s.col('contacts').findOne({ ...scope, $or: [{ jid }, { aliases: jid }] });
-    const canonicalJid = contact?.jid || jid;
-    const contactJids = [...new Set([jid, canonicalJid, ...(contact?.aliases || [])])];
+    const contact = (await contactDirectory(s, scope, [jid]))(jid);
+    if (contactExcluded(contact, await s.config(scope))) return { accepted: 0, received: 0 };
     const now = +s.now(), oldest = now - 48 * 60 * 60 * 1000, accepted = [], seen = new Set();
     for (const input of req.body.messages) {
-      if (!input || typeof input !== 'object' || input.jid !== jid || typeof input.fromMe !== 'boolean') continue;
-      const id = text(input.id, 200), body = text(input.text, 3000), at = new Date(input.at);
-      if (!id || !body || !Number.isFinite(+at) || +at < oldest || +at > now + 300000) continue;
-      const key = `${id}:${input.fromMe}`;
+      const origin = parseSourceKey(input?.sourceKey);
+      if (!origin || origin.jid !== jid || input.jid !== jid || input.sourceJid !== jid ||
+          input.id !== origin.id || input.fromMe !== origin.fromMe) fail('chat_identity_required', 409);
+      const body = text(input.text, 3000), at = new Date(input.at);
+      if (!body || !Number.isFinite(+at) || +at < oldest || +at > now + 300000) continue;
+      const key = `${origin.id}:${origin.fromMe}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const existingIds = contactJids.map(contactJid => scopedId(scope, 'message', contactJid, id, input.fromMe));
-      if (await s.col('messages').findOne({ ...scope, _id: { $in: existingIds } }, { projection: { _id: 1 } })) continue;
-      const atStart = new Date(+at - 90000), atEnd = new Date(+at + 90000);
-      const recentRows = await s.col('messages').find({ ...scope, jid: { $in: contactJids }, fromMe: input.fromMe, source: { $ne: 'whatsapp-web-visible' }, at: { $gte: atStart, $lte: atEnd } }).limit(20).toArray();
-      let alreadyReceived = false;
-      for (const row of recentRows) {
-        const payload = s.vault.open(row.payload, row._id);
-        const normalize = value => String(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
-        if (payload?.text && normalize(payload.text) === normalize(body)) { alreadyReceived = true; break; }
-      }
-      if (alreadyReceived) continue;
-      accepted.push({ id, jid: canonicalJid, at, fromMe: input.fromMe, text: body, source: 'whatsapp-web-visible' });
+      accepted.push({ ...origin, at, text: body, observedJid: jid, sourceKey: input.sourceKey, source: 'whatsapp-web-visible' });
     }
-    if (name) await s.col('contacts').updateOne(
-      { _id: scopedId(scope, 'contact', canonicalJid), ...scope },
-      { $set: { jid: canonicalJid, name, source: 'whatsapp-web', updatedAt: s.now() }, $addToSet: { aliases: { $each: [jid, canonicalJid] } } },
-      { upsert: true }
-    );
     const results = [];
-    for (const message of accepted) results.push(await s.ingest(scope, message, { historical: false }));
+    for (const message of accepted) {
+      const existing = await s.col('messages').findOne({
+        ...scope, jid: { $in: contact.aliases }, id: message.id, fromMe: message.fromMe,
+        source: { $ne: 'whatsapp-web-visible' },
+      }, { projection: { _id: 1 } });
+      if (!existing) results.push(await s.ingest(scope, message, { historical: false }));
+    }
     return { accepted: results.filter(result => !result.ignored && !result.duplicate).length, received: accepted.length };
   }));
-  router.post('/messages/assign', route((req, s, scope) => s.assignMessages(scope, req.body)));
+  router.post('/messages/assign', route((req, s, scope) => s.assignMessages(scope, req.body, { requireObservedSource: true })));
   router.get('/contact-control', route(async (req, s, scope) => {
     const q = text(req.query.q || '', 200);
     const config = await s.config(scope), tenant = await s.col('settings').findOne({ tenantId: scope.tenantId, userId: '*' });
     const pattern = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const rows = await s.col('contacts').find({ ...scope, ...(q ? { $or: [{ name: { $regex: pattern, $options: 'i' } }, { jid: { $regex: pattern } }] } : {}) }).sort({ name: 1 }).limit(100).toArray();
-    const { excluded, settings } = require('./core');
-    return rows.map(row => { const aliases = [...new Set([row.jid, ...(row.aliases || [])])]; return { jid: row.jid, name: row.name || row.jid, excluded: aliases.some(jid => excluded({ jid, name: row.name }, config)), locked: aliases.some(jid => excluded({ jid, name: row.name }, settings(tenant?.config))) }; });
+    const contactFor = await contactDirectory(s, scope, rows.map(row => row.jid));
+    const { settings } = require('./core'), tenantConfig = settings(tenant?.config);
+    return rows.filter(row => validChatJid(row.jid)).map(({ jid }) => {
+      const contact = contactFor(jid);
+      return { jid, name: contact.name || jid, excluded: contactExcluded(contact, config), locked: contactExcluded(contact, tenantConfig) };
+    });
   }));
   router.post('/contact-control', route(async (req, s, scope) => {
     const jid = text(req.body.jid, 200);
     if (typeof req.body.excluded !== 'boolean') fail('invalid_exclusions');
-    const contact = await s.col('contacts').findOne({ ...scope, $or: [{ jid }, { aliases: jid }] });
-    if (!contact) fail('not_found', 404);
-    const aliases = [...new Set([contact.jid, ...(contact.aliases || [])])];
+    if (!validChatJid(jid)) fail('invalid_jid');
+    if (!await s.col('contacts').findOne({ ...scope, jid }, { projection: { _id: 1 } })) fail('not_found', 404);
+    const contact = (await contactDirectory(s, scope, [jid]))(jid);
+    const aliases = contact.aliases;
     await s.col('settings').updateOne(scope, req.body.excluded
       ? { $addToSet: { 'config.excludedJids': { $each: aliases } }, $set: { updatedAt: s.now() } }
       : { $pull: { 'config.excludedJids': { $in: aliases }, 'config.excludedNames': contact.name || '' }, $set: { updatedAt: s.now() } }, { upsert: true });
-    await s.audit(scope, req.body.excluded ? 'contact_task_control_disabled' : 'contact_task_control_enabled', contact.jid);
+    await s.audit(scope, req.body.excluded ? 'contact_task_control_disabled' : 'contact_task_control_enabled', jid);
     return { saved: true };
   }));
-  router.post('/contact', route(async (req, s, scope) => {
-    const jid = text(req.body.jid, 200), name = text(req.body.name, 200);
-    if (!/^(?:\d+@(s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us)$/.test(jid) || !name) fail('invalid_contact');
-    // A visible WhatsApp label can enrich only a conversation already owned by this user.
-    if (!await s.col('messages').findOne({ ...scope, jid }, { projection: { _id: 1 } }) && !await s.col('drafts').findOne({ ...scope, jid }, { projection: { _id: 1 } })) return { saved: false };
-    await s.col('contacts').updateOne({ _id: scopedId(scope, 'contact', jid), ...scope }, { $set: { jid, name, source: 'whatsapp-web', updatedAt: s.now() }, $addToSet: { aliases: jid } }, { upsert: true });
-    return { saved: true };
-  }));
-  router.post('/contacts', route(async (req, s, scope) => {
-    if (!Array.isArray(req.body.contacts) || req.body.contacts.length > 50) fail('invalid_contacts');
-    const known = await s.col('drafts').find({ ...scope, state: { $ne: 'merged' } }, { projection: { jid: 1 } }).toArray(), knownJids = new Set(known.map(row => row.jid));
-    const writes = [];
-    for (const input of req.body.contacts) {
-      const jid = text(input.jid, 200), name = text(input.name, 200);
-      const aliases = Array.isArray(input.aliases) ? [...new Set(input.aliases.map(value => text(value, 200)).filter(value => /^\d+@(s\.whatsapp\.net|lid)$/.test(value)))] : [];
-      if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(jid) || !name || aliases.length > 5 || !knownJids.has(jid)) continue;
-      writes.push({ updateOne: { filter: { _id: scopedId(scope, 'contact', jid), ...scope }, update: { $set: { jid, name, aliases: [...new Set([jid, ...aliases])], source: 'whatsapp-web', updatedAt: s.now() } }, upsert: true } });
-    }
-    if (writes.length) await s.col('contacts').bulkWrite(writes, { ordered: false });
-    return { saved: writes.length };
-  }));
+  // Older clients may still send these name-based directory updates.
+  router.post('/contact', route(() => ({ saved: false })));
+  router.post('/contacts', route(() => ({ saved: 0 })));
   router.get('/drafts/:id', route(async (req, s, scope) => {
+    await rowFor(req, s, scope);
     try { await s.refreshChangedDraft(scope, req.params.id); } catch {}
     try { await s.summarizeDraft(scope, req.params.id); } catch {}
-    const row = await rowFor(s, scope, req.params.id), fields = s.vault.open(row.fields, row._id);
+    const row = await rowFor(req, s, scope), fields = s.vault.open(row.fields, row._id);
     const source = s.vault.open(row.source, row._id + ':source');
     if ((row.sourceChanged || row.reconciliationRequired) && source.subject) fields.subject = source.subject;
     if (!fields.company && row.jid) {
       const memory = await s.col('memory').findOne({ ...scope, jid: row.jid });
       if (memory?.company) { fields.company = memory.company; fields.companyId = memory.companyId || ''; }
     }
-    if (!fields.contact) fields.contact = (await s.col('contacts').findOne({ _id: scopedId(scope, 'contact', row.jid), ...scope }))?.name || '';
-    const suggestedFollowups = row.suggestedFollowupIds?.length
-      ? (await s.col('drafts').find({ ...scope, jid: row.jid, _id: { $in: row.suggestedFollowupIds } }, { projection: { hubspot: 1, fields: 1 } }).toArray())
-        .map(candidate => ({ id: candidate._id, ticketId: candidate.hubspot?.ticketId, portalId: candidate.hubspot?.portalId, subject: s.vault.open(candidate.fields, candidate._id).subject || 'Ticket existente' })).filter(candidate => candidate.ticketId)
+    if (!fields.contact) fields.contact = (await contactDirectory(s, scope, [row.jid]))(row.jid).name;
+    const candidates = row.suggestedFollowupIds?.length
+      ? await s.col('drafts').find({ ...scope, jid: row.jid, _id: { $in: row.suggestedFollowupIds } }).toArray()
       : [];
+    const suggestedFollowups = (await s.filterDraftChat(scope, candidates))
+      .map(candidate => ({ id: candidate._id, ticketId: candidate.hubspot?.ticketId, portalId: candidate.hubspot?.portalId, subject: s.vault.open(candidate.fields, candidate._id).subject || 'Ticket existente' })).filter(candidate => candidate.ticketId);
     return { id: row._id, jid: row.jid, state: row.state, revision: row.revision, fields, source, sourceChanged: !!row.sourceChanged, reconciliationRequired: !!row.reconciliationRequired, suggestedFollowups, requiresFollowupChoice: !!row.suggestedFollowupIds?.length, hubspot: row.hubspot || null, mode: row.mode };
   }));
   // Explicit resolution preserves the source draft and every message ID in one atomic update.
   async function resolveFollowup(req, s, scope) {
-    const row = await rowFor(s, scope, req.params.id);
+    const row = await rowFor(req, s, scope);
     if (row.revision !== req.body.revision) fail('revision_conflict', 409);
     if (!row.suggestedFollowupIds?.length || row.hubspot?.ticketId || ['merged', 'ignored'].includes(row.state)) fail('followup_resolution_unavailable', 409);
     if (['sending', 'uncertain'].includes(row.hubspot?.state)) fail('hubspot_delivery_unconfirmed', 409);
@@ -297,6 +273,7 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
       if (!row.suggestedFollowupIds.includes(req.body.targetId)) fail('invalid_followup_target', 409);
       const target = await s.col('drafts').findOne({ _id: req.body.targetId, ...scope, jid: row.jid, state: { $nin: ['merged', 'ignored'] } });
       if (!target?.hubspot?.ticketId || ['sending', 'uncertain'].includes(target.hubspot.state)) fail('invalid_followup_target', 409);
+      await s.assertDraftChat(scope, target);
       const fields = s.vault.open(row.fields, row._id), previous = s.vault.open(target.fields, target._id);
       if (fields.companyId && target.hubspot.companyId && fields.companyId !== target.hubspot.companyId) fail('hubspot_associations_changed', 409);
       for (const key of ['companyId', 'contactId']) fields[key] = target.hubspot[key] || '';
@@ -314,18 +291,19 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     return { revision: row.revision + 1, choice };
   }
   router.post('/drafts/:id/resolve-followup', route(resolveFollowup));
-  router.post('/drafts/:id/save', route((req, s, scope) => {
+  router.post('/drafts/:id/save', route(async (req, s, scope) => {
     // SAVE is supported by older installed workers. Keep the scoped, revision-checked
     // resolution atomic and separate from ordinary editable fields.
     const resolution = req.body.fields?._followupResolution;
     if (resolution !== undefined) {
       if (!resolution || typeof resolution !== 'object' || Array.isArray(resolution) || Object.keys(req.body.fields).length !== 1) fail('invalid_draft_field');
-      return resolveFollowup({ ...req, params: req.params, body: { revision: req.body.revision, choice: resolution.choice, targetId: resolution.targetId } }, s, scope);
+      return resolveFollowup({ method: req.method, params: req.params, body: { jid: req.body.jid, revision: req.body.revision, choice: resolution.choice, targetId: resolution.targetId } }, s, scope);
     }
+    await rowFor(req, s, scope);
     return s.editDraft(scope, req.params.id, req.body.revision, req.body.fields);
   }));
   router.post('/drafts/:id/reconcile', route(async (req, s, scope) => {
-    const row = await rowFor(s, scope, req.params.id);
+    const row = await rowFor(req, s, scope);
     if (row.revision !== req.body.revision) fail('revision_conflict', 409);
     const source = s.vault.open(row.source, row._id + ':source');
     const reviewed = { ...(req.body.fields || {}) };
@@ -346,7 +324,7 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     return { revision: saved.revision + 1, fields: reviewed };
   }));
   router.post('/drafts/:id/queue', route(async (req, s, scope) => {
-    const row = await rowFor(s, scope, req.params.id);
+    const row = await rowFor(req, s, scope);
     if (row.suggestedFollowupIds?.length) fail('followup_existing_ticket', 409);
     if (row.revision !== req.body.revision) fail('revision_conflict', 409);
     const result = await s.col('drafts').updateOne(
@@ -357,8 +335,18 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     await s.audit(scope, 'task_queued_for_hubspot', row._id);
     return { queued: true, revision: row.revision + 1 };
   }));
+  router.post('/drafts/:id/manual-authorize', route(async (req, s, scope) => {
+    const row = await rowFor(req, s, scope);
+    if (row.revision !== req.body.revision) fail('revision_conflict', 409);
+    if (row.suggestedFollowupIds?.length) fail('followup_existing_ticket', 409);
+    if (row.mode === 'suggest' || row.sourceChanged || row.reconciliationRequired) fail('source_reconciliation_required', 409);
+    if (row.state === 'ignored' || ['sending', 'uncertain', 'saved'].includes(row.hubspot?.state)) fail('hubspot_delivery_unconfirmed', 409);
+    const fields = s.vault.open(row.fields, row._id);
+    if (!fields.subject || (!fields.company && !fields.companyId) || fields.proposedAction === 'ignore') fail('approval_fields_required');
+    return { id: row._id, revision: row.revision, fields };
+  }));
   router.post('/drafts/:id/manual-complete', route(async (req, s, scope) => {
-    const row = await rowFor(s, scope, req.params.id);
+    const row = await rowFor(req, s, scope);
     if (row.suggestedFollowupIds?.length) fail('followup_existing_ticket', 409);
     if (row.revision !== req.body.revision) fail('revision_conflict', 409);
     const hubspot = { state: 'saved', method: 'browser_extension', ticketId: text(req.body.ticketId || 'manual', 100), savedAt: s.now() };
@@ -371,7 +359,7 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     return { ...hubspot, revision: row.revision + 1 };
   }));
   router.post('/drafts/:id/dismiss', route(async (req, s, scope) => {
-    const row = await rowFor(s, scope, req.params.id);
+    const row = await rowFor(req, s, scope);
     if (row.revision !== req.body.revision) fail('revision_conflict', 409);
     const result = await s.col('drafts').updateOne({ _id: row._id, ...scope, revision: row.revision, state: { $nin: ['merged', 'ignored'] }, 'hubspot.state': { $nin: ['sending', 'uncertain', 'saved'] } }, { $set: { state: 'ignored', updatedAt: s.now() }, $inc: { revision: 1 }, $push: { events: { action: 'dismissed_from_extension', by: scope.userId, at: s.now() } } });
     if (!result.matchedCount) fail('revision_conflict', 409);
@@ -379,7 +367,7 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     return { dismissed: true, revision: row.revision + 1 };
   }));
   router.post('/drafts/:id/discard-changes', route(async (req, s, scope) => {
-    const row = await rowFor(s, scope, req.params.id);
+    const row = await rowFor(req, s, scope);
     if (row.revision !== req.body.revision) fail('revision_conflict', 409);
     if (row.hubspot?.state !== 'saved' || !row.hubspot?.ticketId) fail('hubspot_ticket_not_saved', 409);
     if (!row.sourceChanged && !row.reconciliationRequired && !row.hubspot?.pendingFollowup) fail('no_source_changes', 409);
@@ -433,9 +421,9 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     let companyId = text(req.query.id || '', 100);
     if (!companyId) {
       const jid = text(req.query.jid || '', 200);
-      if (!/^\d+@(s\.whatsapp\.net|lid)$/.test(jid)) return { company: null };
-      const contact = await s.col('contacts').findOne({ ...scope, $or: [{ jid }, { aliases: jid }] });
-      const memory = await s.col('memory').find({ ...scope, jid: { $in: [...new Set([jid, contact?.jid, ...(contact?.aliases || [])].filter(Boolean))] } }).toArray();
+      if (!validChatJid(jid)) return { company: null };
+      const contact = (await contactDirectory(s, scope, [jid]))(jid);
+      const memory = await s.col('memory').find({ ...scope, jid: { $in: contact.aliases } }).toArray();
       const ids = [...new Set(memory.map(row => row.companyId).filter(Boolean))];
       if (ids.length !== 1) return { company: null };
       companyId = ids[0];
@@ -446,7 +434,7 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     return { company, portalId: connection.portalId || company.portalId || null };
   }));
   router.post('/drafts/:id/publish', route(async (req, s, scope) => {
-    const row = await rowFor(s, scope, req.params.id);
+    const row = await rowFor(req, s, scope);
     if (row.suggestedFollowupIds?.length) fail('followup_existing_ticket', 409);
     if (row.revision !== req.body.revision) fail('revision_conflict', 409);
     if (row.mode === 'suggest' || row.sourceChanged || row.reconciliationRequired) fail('source_reconciliation_required', 409);
@@ -482,7 +470,8 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
       const existing = await client.findSimilarOpenTicket(fields, checked.metadata, fields.companyId);
       if (existing?.id) {
         const hubspot = { state: 'saved', method: 'matched_existing', matched: true, ticketId: String(existing.id), portalId: connection.portalId || null, companyId: fields.companyId || '', contactId: fields.contactId || '', savedAt: s.now() };
-        const linked = await s.col('drafts').updateOne({ _id: row._id, ...scope, revision: row.revision, state: { $ne: 'merged' }, 'hubspot.ticketId': { $exists: false } }, { $set: { hubspot, state: 'approved', updatedAt: s.now() }, $inc: { revision: 1 }, $push: { events: { action: 'hubspot_existing_matched', by: scope.userId, at: s.now() } } });
+        await s.assertDraftChat(scope, row);
+        const linked = await s.col('drafts').updateOne({ _id: row._id, ...scope, revision: row.revision, state: { $nin: ['merged', 'ignored'] }, chatIdentityHold: { $exists: false }, 'hubspot.ticketId': { $exists: false } }, { $set: { hubspot, state: 'approved', updatedAt: s.now() }, $inc: { revision: 1 }, $push: { events: { action: 'hubspot_existing_matched', by: scope.userId, at: s.now() } } });
         if (!linked.matchedCount) fail('revision_conflict', 409);
         await s.col('settings').updateOne(scope, { $set: { hubspotOwnerId: String(mapping.ownerId), updatedAt: s.now() } }, { upsert: true });
         await s.audit(scope, 'hubspot_existing_matched', row._id);
@@ -491,7 +480,8 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     }
     const operationId = crypto.randomUUID();
     if (!row.hubspot?.ticketId) payload.objectWriteTraceId = operationId;
-    const lock = await s.col('drafts').updateOne({ _id: row._id, ...scope, revision: row.revision, sourceChanged: { $ne: true }, reconciliationRequired: { $ne: true }, 'hubspot.state': { $nin: ['sending', 'uncertain'] }, state: { $ne: 'merged' } }, { $set: { hubspot: { ...row.hubspot, state: 'sending', operationId, startedAt: s.now() } } });
+    await s.assertDraftChat(scope, row);
+    const lock = await s.col('drafts').updateOne({ _id: row._id, ...scope, revision: row.revision, sourceChanged: { $ne: true }, reconciliationRequired: { $ne: true }, chatIdentityHold: { $exists: false }, 'hubspot.state': { $nin: ['sending', 'uncertain'] }, state: { $nin: ['merged', 'ignored'] } }, { $set: { hubspot: { ...row.hubspot, state: 'sending', operationId, startedAt: s.now() } } });
     if (!lock.matchedCount) fail('revision_conflict', 409);
     let remote;
     try {

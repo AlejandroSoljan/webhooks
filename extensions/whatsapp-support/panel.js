@@ -2,6 +2,9 @@
 const $ = id => document.getElementById(id);
 document.querySelector('.brand img').title = 'Asisto · Extensión ' + (chrome.runtime.getManifest?.().version || '1.0.65');
 let owner = '', session, current, metadata, connection, tabId, busy = false, selectionGeneration = 0, refreshGeneration = 0, companyTimer, companyGeneration = 0;
+let chatContext = null;
+const chatActions = new Set(['DRAFTS','DETAIL','RESOLVE_FOLLOWUP','SAVE','RECONCILE','QUEUE','MANUAL_HUBSPOT',
+  'DISMISS','DISCARD_CHANGES','MAIL_HISTORY','MAIL_SEND','PUBLISH']);
 let consumedOpenAt = null;
 let mailDraftId = '', mailGeneration = 0, smtpOwner = '', mailPending = false;
 const emailDrafts = new Map();
@@ -202,6 +205,12 @@ function toggleSettings(open) {
   if (!open) { $('smtpPassword').value = ''; $('settingsToggle').focus(); }
 }
 function saveState(message = '', state = '') { $('saveState').textContent = message; $('saveState').className = 'save-state' + (state ? ' ' + state : ''); }
+function clearUnverifiedChat() {
+  chatContext = null; current = null; ++selectionGeneration;
+  clearCompanyProfile();
+  $('editor').hidden = true; $('hubspot').hidden = true; $('mailComposer').hidden = true;
+  $('tasks').replaceChildren(); $('contacts').replaceChildren();
+}
 async function api(action, values = {}) {
   if (action === 'LOCAL_TRANSCRIPTION') {
     // Talk to the installed agent directly: an older background worker must not
@@ -210,7 +219,14 @@ async function api(action, values = {}) {
     if (!result.headers.get('content-type')?.includes('application/json') || [403,404].includes(result.status)) throw Error('local_agent_update_required');
     const data = await result.json(); if (!result.ok) throw Error(data.error || 'local_agent_update_required'); return data;
   }
-  const response = await chrome.runtime.sendMessage({ action, owner, ...values });
+  const requiresChat = chatActions.has(action) || (action === 'COMPANY_PROFILE' && !!values.jid), context = chatContext;
+  if (requiresChat && (!context?.jid || context.owner !== owner || context.tabId !== tabId ||
+      (values.jid && values.jid !== context.jid))) throw Error('chat_context_changed');
+  const response = await chrome.runtime.sendMessage({ action, owner, tabId, ...values,
+    ...(requiresChat ? { jid: context.jid, tabId: context.tabId, contextEpoch: context.contextEpoch } : {}),
+  });
+  if (requiresChat && chatContext !== context) throw Error('chat_context_changed');
+  if (response?.error === 'whatsapp_chat_line_unverified' || (requiresChat && response?.error === 'chat_context_changed')) clearUnverifiedChat();
   if (response?.error) throw new Error(response.error);
   return response.data;
 }
@@ -300,7 +316,7 @@ function renderFields() {
   $('editor').hidden = false; $('hubspot').hidden = true;
   if (mailDraftId && mailDraftId !== current.id) $('mailComposer').hidden = true;
   saveState(staged ? 'Cambios sin guardar' : '', staged ? 'dirty' : '');
-  void loadCompanyProfile(displayedFields.companyId || '', displayedFields.company ? '' : current.jid || $('contacts').value);
+  void loadCompanyProfile(displayedFields.companyId || '', displayedFields.company ? '' : chatContext?.jid || '');
 }
 function renderFollowupChoice() {
   let box = $('followupChoice');
@@ -387,6 +403,8 @@ async function selectContact(jid, draftId = '') {
 const transientConnection = error => ['connection_timeout', 'connection_failed'].includes(error.message);
 const needsPcApproval = error => ['pc_approval_required', 'agent_not_authorized', 'device_unauthorized', 'authentication_required'].includes(error.message);
 Object.assign(errors, {
+  chat_context_changed: 'La conversación cambió. Abrí el chat y esperá a que se identifique antes de continuar.',
+  whatsapp_chat_line_unverified: 'Asisto todavía no pudo verificar que esta pestaña usa la línea vinculada a tu agente.',
   pc_approval_required: 'El agente respondió. Abrí Configuración → Vincular WhatsApp y autorizá esta PC con tu usuario de Asisto.',
   agent_profile_unavailable: 'El agente respondió, pero no pudo leer el perfil de Windows.',
   agent_response_invalid: 'El servicio local respondió con datos que la extensión no reconoce.'
@@ -444,15 +462,14 @@ async function refreshOnce() {
   option($('contacts'), '', 'Elegí un contacto');
   const seen = new Set();
   for (const chat of index.chats) { if (seen.has(chat.jid)) continue; seen.add(chat.jid); option($('contacts'), chat.jid, (chat.name || chat.jid) + ' · ' + chat.count); }
-  const jid = selected
-    ? selected.jid || globalThis.AsistoMatch?.matchContact(index.knownChats || index.chats, { name: selected.name })?.jid || ''
-    : previous;
-  $('headerContact').textContent = selected?.name || index.chats.find(chat => chat.jid === jid)?.name || 'Abrí un chat';
+  const jid = selected?.owner === nextOwner && Number.isSafeInteger(selected.contextEpoch) ? selected.jid : '';
+  chatContext = jid ? { jid, owner: nextOwner, contextEpoch: selected.contextEpoch, tabId } : null;
+  $('headerContact').textContent = selected?.owner === nextOwner ? selected.name || 'Abrí un chat' : 'Abrí un chat';
   if (jid && !seen.has(jid)) { const known = (index.knownChats || []).find(chat => chat.jid === jid || chat.aliases?.includes(jid)); option($('contacts'), jid, known?.name || selected?.name || jid); seen.add(jid); }
   const explicitlyRequestedDraft = selected?.refreshAt !== consumedOpenAt ? selected?.draftId : '';
   const requestedDraft = explicitlyRequestedDraft || (jid === previous ? previousDraft : '');
   consumedOpenAt = selected?.refreshAt;
-  const keepDirtyEditor = jid === previous && current?.id && unsavedEdits.has(current.id) && (!explicitlyRequestedDraft || explicitlyRequestedDraft === current.id);
+  const keepDirtyEditor = jid && jid === previous && current?.id && unsavedEdits.has(current.id) && (!explicitlyRequestedDraft || explicitlyRequestedDraft === current.id);
   if (seen.has(jid)) {
     $('contacts').value = jid;
     if (keepDirtyEditor) {
@@ -466,7 +483,7 @@ async function refreshOnce() {
   else {
     clearCompanyProfile();
     current = null; $('editor').hidden = true; $('hubspot').hidden = true; $('tasks').replaceChildren(); $('contacts').value = '';
-    notice(selected?.name ? 'Conversación actual: ' + selected.name + '. Todavía no se pudo vincular este contacto con sus tareas.' : index.chats.length ? 'Abrí un chat en WhatsApp para ver sus tareas.' : 'Todavía no hay tareas detectadas. Procesá las conversaciones desde Asisto.');
+    notice(selected?.name ? 'Esperamos que WhatsApp confirme la conversación antes de mostrar sus tareas.' : 'Abrí un chat en WhatsApp para ver sus tareas.');
   }
 }
 async function save({ hubSpotPending = false } = {}) {
@@ -485,7 +502,7 @@ async function save({ hubSpotPending = false } = {}) {
       saved = await api(action, { id: selectedId, revision: latest.revision, fields });
     }
   }
-  catch (error) { unsavedEdits.set(selectedId, { fields: editorFields() }); saveState('No se guardó. Tus cambios siguen acá.', 'dirty'); throw error; }
+  catch (error) { unsavedEdits.set(selectedId, { fields: current?.id === selectedId ? editorFields() : fields }); saveState('Tus cambios siguen pendientes de guardar.', 'dirty'); throw error; }
   if (current?.id !== selectedId) return;
   current.revision = saved.revision; Object.assign(current.fields, saved.fields || fields); current.sourceChanged = false; current.reconciliationRequired = false;
   const changedWhileSaving = JSON.stringify(editorFields()) !== serialized;
@@ -558,7 +575,7 @@ async function prepareHubSpot() {
 $('refresh').onclick = () => run(refresh);
 $('contactControl').ontoggle = () => { if ($('contactControl').open) run(loadContactControl); };
 $('controlSearch').oninput = () => { clearTimeout(controlTimer); controlTimer = setTimeout(() => loadContactControl().catch(error => notice('No se pudieron cargar los contactos.', true)), 300); };
-$('contacts').onchange = () => run(() => selectContact($('contacts').value));
+$('contacts').onchange = () => { $('contacts').value = chatContext?.jid || ''; };
 $('editor').addEventListener('input', event => {
   if (event.target?.id === 'field-status') {
     const date = $('field-closedDate');
@@ -630,18 +647,25 @@ async function saveAndPublish() {
 $('publish').onclick = () => run(() => publishCurrent());
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'session' || !Object.keys(changes).some(key => key.startsWith('selection-') || key.startsWith('task-update-'))) return;
+  const incoming = changes['selection-' + tabId]?.newValue;
+  if (changes['selection-' + tabId] && (incoming?.jid !== chatContext?.jid || incoming?.owner !== chatContext?.owner || incoming?.contextEpoch !== chatContext?.contextEpoch)) {
+    chatContext = null; ++selectionGeneration;
+    $('editor').hidden = true; $('hubspot').hidden = true; $('tasks').replaceChildren();
+  }
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); tabId = tab?.id;
   if (!changes['selection-' + tabId]) {
     const update = changes['task-update-' + tabId]?.newValue;
-    if (!update?.jid || update.jid !== $('contacts').value) return;
+    if (!update?.jid || update.jid !== chatContext?.jid || update.owner !== chatContext.owner || update.contextEpoch !== chatContext.contextEpoch) return;
     if (busy) pendingContextRefresh = true;
     else run(refresh);
     return;
   }
-  const selected = changes['selection-' + tabId].newValue;
-  const changedChat = selected?.jid ? selected.jid !== $('contacts').value : selected?.name !== $('headerContact').textContent;
+  const selectionKey = 'selection-' + tabId;
+  const selected = (await chrome.storage.session.get(selectionKey))[selectionKey];
+  const changedChat = !chatContext || selected?.jid !== chatContext.jid || selected?.owner !== chatContext.owner || selected?.contextEpoch !== chatContext.contextEpoch;
   $('headerContact').textContent = selected?.name || 'Abrí un chat';
   if (changedChat) {
+    chatContext = null;
     clearCompanyProfile();
     ++mailGeneration;
     $('mailComposer').hidden = true;

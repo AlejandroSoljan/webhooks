@@ -1,6 +1,20 @@
 <!-- Asisto | Version: 5.00.364 | Fecha: 2026-12-14 -->
 # Tickets desde WhatsApp: agente personal en cada PC
 
+## Identidad de la línea y del chat
+
+Para operar tareas, la extensión confirma el número propio de WhatsApp Web contra la línea configurada en Asisto. El panel conserva la identidad de la pestaña, del usuario y del chat activo. Si WhatsApp cambia el encabezado antes de actualizar los mensajes, el panel espera una identidad coherente antes de habilitar la lectura o la edición.
+
+Una captura o selección usa la clave de WhatsApp de cada mensaje. Asisto comprueba el JID, el ID y la dirección contra esa clave. Los nombres, el parecido del texto y la cercanía entre horas sirven para presentar contexto. La pertenencia a una conversación se establece por su clave. Un número y un LID se consultan juntos únicamente con un vínculo recíproco del agente Baileys y sin otro vínculo en conflicto.
+
+El análisis, el panel y los envíos verifican la procedencia de los mensajes de cada borrador. Un borrador con evidencia ambigua queda retenido para revisión. Para repararlo se pide el mensaje original al agente y se comprueba su conversación antes de recuperar el trabajo. Las decisiones de guardado y desestimación se conservan en el registro original.
+
+### Contención de cruces de conversación
+
+La contención temporal en Nginx usa `/etc/nginx/conf.d/asisto-chat-integrity-hold.conf` y la condición `asisto_chat_integrity_hold` en los dos sitios HTTPS. Los respaldos de los sitios están en `/var/backups/asisto-chat-integrity-*`. La medida pausa las rutas de tareas de la extensión y la web, incluidas asignaciones y salidas a HubSpot y correo. El canal del agente `/api/support/device/messages` sigue autenticando y recibiendo mensajes.
+
+El retiro requiere validar el candidato sobre la evidencia real retenida y cambiar en una sesión de prueba entre dos chats con ventanas de mensajes superpuestas. La prueba incluye dos líneas de WhatsApp y verifica que una sesión abierta de una línea diferente quede bloqueada. Después de confirmar ese recorrido, retirar la condición de ambos sitios y el archivo de contención, ejecutar `nginx -t`, recargar Nginx y verificar los dos dominios y la recepción por Baileys.
+
 ## Actualización y cola de tareas
 
 El actualizador de Windows desde 5.00.366 mide el latido por su instante UTC y usa como corte el inicio del agente nuevo. La extensión se copia a la carpeta existente sin depender del resultado de esa comprobación. Si el agente informa un problema, el resultado distingue la extensión disponible y el estado del agente. Se conserva el perfil vinculado.

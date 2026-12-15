@@ -122,9 +122,20 @@ async function run(options = {}) {
     let changed = false;
     for (const update of updates || []) {
       const aliases = [update.id, update.lid, update.phoneNumber].filter(id => /^[^@]+@(s\.whatsapp\.net|lid)$/.test(id || ''));
+      const lids = [...new Set(aliases.filter(id => /^\d+@lid$/.test(id)))];
+      const phones = [...new Set(aliases.filter(id => /^\d+@s\.whatsapp\.net$/.test(id)))];
+      const binding = lids.length === 1 && phones.length === 1 ? { lid: lids[0], pn: phones[0] } : null;
       for (const jid of aliases) {
         const next = { ...contacts[jid] };
         next.aliases = [...new Set([...(next.aliases || []), ...aliases])].slice(0, 5);
+        const previous = next.addressBinding;
+        if (lids.length > 1 || phones.length > 1 || (binding && previous && (previous.lid !== binding.lid || previous.pn !== binding.pn))) {
+          next.identityConflict = true;
+          delete next.addressBinding;
+        } else if (binding && !next.identityConflict) {
+          next.addressBinding = binding;
+          next.aliases = [...new Set([binding.lid, binding.pn, ...next.aliases])].slice(0, 5);
+        }
         for (const key of ['name', 'notify', 'verifiedName']) if (typeof update[key] === 'string' && update[key].trim()) next[key] = update[key].trim().slice(0, 200);
         if (JSON.stringify(next) !== JSON.stringify(contacts[jid] || {})) { contacts[jid] = next; contactPending.add(jid); changed = true; }
       }
@@ -188,7 +199,8 @@ async function run(options = {}) {
         }
         if (connected?.ok === true) readySocket = active;
         const snapshot = store.read('contact-snapshot') || {};
-        if (active.query && b.extractSyncdPatches && !snapshot.completed && (!snapshot.retryAt || Date.now() >= snapshot.retryAt)) {
+        if (active.query && b.extractSyncdPatches && (!snapshot.completed || snapshot.addressBindingVersion !== 1) &&
+            (!snapshot.retryAt || Date.now() >= snapshot.retryAt)) {
           try {
             const restored = [], diagnostics = [];
             for (const collection of ['critical_unblock_low', 'critical_block', 'regular_low', 'regular', 'regular_high']) {
@@ -196,7 +208,7 @@ async function run(options = {}) {
               restored.push(...rows); diagnostics.push(rows.diagnostics);
               if (rows.length) break;
             }
-            if (generation === socketGeneration) { rememberContacts(restored); store.write('contact-snapshot', { completed: restored.length > 0, count: restored.length, diagnostics, retryAt: Date.now() + 3600000 }); }
+            if (generation === socketGeneration) { rememberContacts(restored); store.write('contact-snapshot', { completed: restored.length > 0, addressBindingVersion: 1, count: restored.length, diagnostics, retryAt: Date.now() + 3600000 }); }
           } catch { store.write('contact-snapshot', { retryAt: Date.now() + 3600000 }); }
         }
       }
@@ -215,7 +227,10 @@ async function run(options = {}) {
       if (state.desired !== 'connected') {
         if (socket) { stopSocket(); await request('session', { state: 'disconnected' }); }
       } else if (!socket && Date.now() >= retryAt) connect();
-      const contactBatch = state.validated ? [...contactPending].slice(0, 50).map(jid => ({ jid, name: contactName(jid), aliases: contacts[jid]?.aliases || [] })).filter(contact => contact.name) : [];
+      const contactBatch = state.validated ? [...contactPending].slice(0, 50).map(jid => {
+        const { aliases = [], addressBinding, identityConflict } = contacts[jid] || {};
+        return { jid, name: contactName(jid), aliases, addressBinding, identityConflict };
+      }).filter(contact => contact.name) : [];
       if (contactBatch.length) {
         await request('contacts', { contacts: contactBatch });
         for (const contact of contactBatch) if (contactName(contact.jid) === contact.name) contactPending.delete(contact.jid);

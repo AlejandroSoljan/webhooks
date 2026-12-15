@@ -1,6 +1,36 @@
 // Asisto | Version: 5.00.070 | Fecha: 2026-09-09
 (() => {
   const SOURCE = 'asisto-whatsapp-contacts-v1';
+  const SELF_SOURCE = 'asisto-whatsapp-self-v1';
+  function ownPhone(value) {
+    const wid = typeof value === 'string' ? value : value?._serialized ||
+      (value?.user && value?.server ? value.user + '@' + value.server : '');
+    const phone = /^(\d{7,15})(?::\d+)?@(c\.us|s\.whatsapp\.net)$/.exec(wid || '');
+    return phone ? phone[1] + '@s.whatsapp.net' : '';
+  }
+  function whatsappModule(name) {
+    try { return typeof window.require === 'function' ? window.require(name) : null; }
+    catch { return null; }
+  }
+  function readOwnLine() {
+    // These are current self models, never a contact, label or saved wid hint.
+    const prefs = whatsappModule('WAWebUserPrefsMeUser');
+    const conn = whatsappModule('WAWebConnModel')?.Conn;
+    const socket = whatsappModule('WAWebSocketModel')?.Socket;
+    if (socket?.state && !['CONNECTED', 'SYNCING'].includes(socket.state)) return '';
+    const lines = new Set();
+    for (const read of [
+      () => prefs?.getMaybeMePnUser?.(),
+      () => prefs?.getMePnUser?.(),
+      () => prefs?.getMaybeMeUser?.(),
+      () => conn?.wid,
+      () => window.Store?.Conn?.wid,
+    ]) {
+      try { const line = ownPhone(read()); if (line) lines.add(line); }
+      catch { /* A self module can be unavailable while the web session is loading. */ }
+    }
+    return lines.size === 1 ? lines.values().next().value : '';
+  }
   async function readContacts() {
     const databases = await indexedDB.databases();
     if (!databases.some(database => database.name === 'model-storage')) return [];
@@ -46,7 +76,11 @@
     window.postMessage({ source: SOURCE, complete: true }, location.origin);
   }
   window.addEventListener('message', event => {
-    if (event.source === window && event.origin === location.origin && event.data?.source === SOURCE && event.data.request === true) publishContacts();
+    if (event.source !== window || event.origin !== location.origin || event.data?.request !== true) return;
+    if (event.data.source === SOURCE) publishContacts();
+    if (event.data.source === SELF_SOURCE && typeof event.data.nonce === 'string' && /^[a-f0-9-]{36}$/.test(event.data.nonce)) {
+      window.postMessage({ source: SELF_SOURCE, nonce: event.data.nonce, ownJid: readOwnLine() }, location.origin);
+    }
   });
   readContacts().then(contacts => { cachedContacts = contacts; contactsReady = true; publishContacts(); }).catch(() => { contactsReady = true; publishContacts(); });
 })();

@@ -5,7 +5,14 @@ const indexes = {
   support_sessions: [{ key: { tenantId: 1, userId: 1 }, unique: true, name: 'owner' }],
   support_auth: [{ key: { tenantId: 1, userId: 1 }, name: 'owner' }],
   support_settings: [{ key: { tenantId: 1, userId: 1 }, unique: true, name: 'owner' }],
-  support_messages: [{ key: { tenantId: 1, userId: 1, jid: 1, at: 1 }, name: 'conversation_range' }],
+  support_messages: [
+    { key: { tenantId: 1, userId: 1, jid: 1, at: 1 }, name: 'conversation_range' },
+    { key: { tenantId: 1, userId: 1, id: 1, fromMe: 1 }, name: 'message_origin' },
+  ],
+  support_contacts: [
+    { key: { tenantId: 1, userId: 1, jid: 1 }, name: 'contact_address' },
+    { key: { tenantId: 1, userId: 1, verifiedAlias: 1 }, name: 'verified_counterpart' },
+  ],
   support_jobs: [{ key: { state: 1, dueAt: 1 }, name: 'queue' }, { key: { tenantId: 1, userId: 1 }, name: 'owner' }],
   support_history_requests: [{ key: { tenantId: 1, userId: 1, 'dates.start': 1, 'dates.end': 1 }, name: 'owner_range' }, { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'expiry' }],
   support_drafts: [{ key: { tenantId: 1, userId: 1, updatedAt: -1 }, name: 'inbox' }],

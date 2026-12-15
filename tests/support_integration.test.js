@@ -34,6 +34,78 @@ async function processMessages(messages, owner = scope) {
   return service.listDrafts(owner);
 }
 
+test('the same browser message ID in unrelated chats is held and cannot become task evidence', async () => {
+  const first = '123@s.whatsapp.net', second = '456@lid', id = 'VISIBLENATIVE0001';
+  const origin = await service.ingest(scope, message(id, 0, { jid: first, source: 'baileys', observedJid: first }));
+  const otherChat = await service.ingest(scope, message(id, 0, { jid: second, source: 'whatsapp-web-visible', observedJid: second, sourceKey: `false_${second}_${id}` }));
+  assert.equal(otherChat.ignored, true);
+  const badId = scopedId(scope, 'message', second, id, false);
+  await service.col('messages').insertOne({ _id: badId, ...scope, jid: second, id, source: 'whatsapp-web-visible',
+    observedJid: second, sourceKey: `false_${second}_${id}`, fromMe: false, at: now, payload: vault.seal({ text: 'Texto de otra conversación' }, badId) });
+  const draftId = 'b'.repeat(64), source = { subject: 'Borrador previo' };
+  await service.col('drafts').insertOne({ _id: draftId, ...scope, jid: second, state: 'pending', revision: 1,
+    messageIds: [badId], fields: vault.seal(source, draftId), source: vault.seal(source, draftId + ':source') });
+  assert.deepEqual(await service.listDrafts(scope), []);
+  await assert.rejects(service.evidence(scope, draftId), { code: 'draft_chat_identity_unverified' });
+  await assert.rejects(service.editDraft(scope, draftId, 1, { subject: 'Guardar' }), { code: 'draft_chat_identity_unverified' });
+  const [real] = await processMessages([message(id, 0, { jid: first, source: 'baileys', observedJid: first })]);
+  assert.equal(real.jid, first);
+  assert.deepEqual(real.messageIds, [origin.id]);
+  assert.equal(await service.col('messages').countDocuments({ ...scope, id }), 2);
+});
+
+test('browser assignment requires the exact selected origin and direction even for stored evidence', async () => {
+  const jid = '123@s.whatsapp.net', id = 'STOREDNATIVE0001';
+  await service.ingest(scope, message(id, 0, { jid, source: 'baileys', observedJid: jid }));
+  const request = { jid, messageIds: [id], destination: 'new' };
+  for (const [source, fromMe] of [['456@lid', false], [jid, true]]) {
+    await assert.rejects(service.assignMessages(scope, { ...request, selectedMessages: [
+      { id, jid, sourceJid: source, fromMe, sourceKey: `${fromMe}_${source}_${id}` },
+    ] }, { requireObservedSource: true }), { code: 'message_chat_identity_unverified' });
+  }
+  const result = await service.assignMessages(scope, { ...request, selectedMessages: [
+    { id, jid, sourceJid: jid, fromMe: false, sourceKey: `false_${jid}_${id}` },
+  ] }, { requireObservedSource: true });
+  assert.equal(result.assigned, 1);
+});
+
+test('matching text and minute do not replace the original browser message ID', async () => {
+  const jid = '123@s.whatsapp.net', first = 'VISIBLENATIVE0001', second = 'BAILEYSNATIVE002';
+  await service.ingest(scope, message(first, 0, { jid, source: 'whatsapp-web-visible', observedJid: jid, sourceKey: `false_${jid}_${first}` }));
+  await service.ingest(scope, message(second, 1, { jid, source: 'baileys', observedJid: jid }));
+  assert.equal(await service.col('messages').countDocuments({ ...scope, jid }), 2);
+  const result = await service.ingest(scope, message(first, 0, { jid, source: 'baileys', observedJid: jid }));
+  assert.equal(result.reconciled, true);
+  const original = await service.col('messages').findOne({ ...scope, jid, id: first });
+  assert.equal(original.source, 'baileys');
+  assert.equal(await service.col('messages').countDocuments({ ...scope, jid }), 2);
+});
+
+test('an exact Baileys replay rebuilds a held draft from the real chat and retains the original record', async () => {
+  const jid = '123@s.whatsapp.net', waId = 'RECOVEREDNATIVE01';
+  const id = scopedId(scope, 'message', jid, waId, false), oldDraftId = scopedId(scope, 'draft', id);
+  const hold = { reason: 'duplicate_whatsapp_identity', incident: 'fixture' };
+  const stale = { subject: 'Texto importado ambiguo' };
+  await service.col('messages').insertOne({ _id: id, ...scope, jid, id: waId, fromMe: false,
+    at: now, receivedAt: now, source: 'whatsapp-web-visible', chatIdentityHold: hold, queued: true,
+    payload: vault.seal({ text: 'Texto de un chat ajeno' }, id) });
+  await service.col('drafts').insertOne({ _id: oldDraftId, ...scope, jid, state: 'pending', messageIds: [id],
+    revision: 1, chatIdentityHold: hold, fields: vault.seal(stale, oldDraftId), source: vault.seal(stale, oldDraftId + ':source') });
+  await service.col('memory').insertOne({ ...scope, jid, company: 'Empresa equivocada' });
+  const before = await service.col('drafts').findOne({ _id: oldDraftId });
+  const original = message(waId, 0, { jid, source: 'baileys', observedJid: jid });
+  const rebuilt = await processMessages([original]);
+  assert.equal(rebuilt.length, 1);
+  assert.notEqual(rebuilt[0]._id, oldDraftId);
+  assert.deepEqual(rebuilt[0].messageIds, [id]);
+  assert.equal(rebuilt[0].fields.company, '');
+  assert.match((await service.evidence(scope, rebuilt[0]._id)).description, /Manager no imprime/);
+  assert.deepEqual(await service.col('drafts').findOne({ _id: oldDraftId }), before);
+  const confirmed = await service.col('messages').findOne({ _id: id });
+  assert.equal(vault.open(confirmed.identityRecoveredFrom.payload, id).text, 'Texto de un chat ajeno');
+  assert.equal(confirmed.chatIdentityHold, undefined);
+});
+
 test('generated-only review consolidates fragments and preserves saved and human-edited records byte for byte', async () => {
  const owner={...scope,tenantId:'ALSO'};await db.collection('users').updateOne({_id:new ObjectId(scope.userId)},{$set:{tenantId:'ALSO'}});
  service.titleAnalyzer={group:async rows=>({groups:rows.map((_,i)=>[i]),model:'fixture'}),run:async()=>({subject:'Solicitud',description:'Se revisa la solicitud.',model:'fixture'})};
