@@ -118,7 +118,13 @@ async function run(options = {}) {
   // Preserve the saved queue order without reading thousands of payload files at startup.
   const order = new Map(Object.entries(store.read('outbox-order') || {})), seen = new Set(store.read('outbox-index') || []);
   const contacts = store.read('contacts') || {}, contactPending = new Set(store.read('contacts-pending') || []);
+  const priorityContacts = new Set();
   const contactName = jid => contacts[jid]?.name || contacts[jid]?.notify || contacts[jid]?.verifiedName || '';
+  const contactRecord = jid => {
+    const { aliases = [], addressBinding, identityConflict } = contacts[jid] || {};
+    const name = contactName(jid) || (addressBinding ? contactName(addressBinding.pn) || contactName(addressBinding.lid) : '');
+    return { jid, name, aliases, addressBinding, identityConflict };
+  };
   const rememberContacts = updates => {
     let changed = false;
     for (const update of updates || []) {
@@ -143,6 +149,46 @@ async function run(options = {}) {
     }
     if (changed) { store.write('contacts', contacts); store.write('contacts-pending', [...contactPending]); }
   };
+  // Baileys can learn address pairs after its contact snapshot was saved.
+  // Publish only reciprocal pairs from the linked device's own key store.
+  void (async () => {
+    const knownBindings = [];
+    let scanned = 0;
+    for (const jid of Object.keys(contacts)) {
+      if (stopped) break;
+      const [user, domain] = jid.split('@');
+      if (!/^\d+$/.test(user) || !['lid', 's.whatsapp.net'].includes(domain)) continue;
+      try {
+        const paired = readAuth('lid-mapping:' + user + (domain === 'lid' ? '_reverse' : ''));
+        if (typeof paired === 'string' && /^\d+$/.test(paired)) {
+          const reverse = readAuth('lid-mapping:' + paired + (domain === 'lid' ? '' : '_reverse'));
+          if (reverse === user) {
+            const pn = (domain === 'lid' ? paired : user) + '@s.whatsapp.net';
+            const lid = (domain === 'lid' ? user : paired) + '@lid';
+            if (contactName(pn) || contactName(lid)) knownBindings.push({ id: pn, lid, phoneNumber: pn });
+          }
+        }
+      } catch { /* Skip an unreadable mapping and retain the existing contact. */ }
+      if (++scanned % 25 === 0) {
+        if (knownBindings.length >= 100) {
+          const batch = knownBindings.splice(0);
+          rememberContacts(batch);
+          for (const { id, lid } of batch) {
+            if (contactPending.has(id)) priorityContacts.add(id);
+            if (contactPending.has(lid)) priorityContacts.add(lid);
+          }
+        }
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    if (!stopped && knownBindings.length) {
+      rememberContacts(knownBindings);
+      for (const { id, lid } of knownBindings) {
+        if (contactPending.has(id)) priorityContacts.add(id);
+        if (contactPending.has(lid)) priorityContacts.add(lid);
+      }
+    }
+  })().catch(() => { /* Contact changes remain available for the next agent start. */ });
   let uploadLimit = 25;
   const recentFirst = ids => ids.sort((a, b) => (order.get(b) || 0) - (order.get(a) || 0));
   const groupNames = new Map();
@@ -197,6 +243,7 @@ async function run(options = {}) {
     active.ev.on('chats.upsert', rows => rememberGroups(rows));
     active.ev.on('contacts.upsert', updates => event(() => rememberContacts(updates)));
     active.ev.on('contacts.update', updates => event(() => rememberContacts(updates)));
+    active.ev.on('lid-mapping.update', ({ lid, pn }) => event(() => rememberContacts([{ id: pn, lid, phoneNumber: pn }])));
     active.ev.on('connection.update', update => event(async () => {
       if (update.qr) await request('session', { state: 'qr', qr: update.qr });
       if (update.connection === 'open') {
@@ -240,13 +287,22 @@ async function run(options = {}) {
       if (state.desired !== 'connected') {
         if (socket) { stopSocket(); await request('session', { state: 'disconnected' }); }
       } else if (!socket && Date.now() >= retryAt) await connect();
-      const contactBatch = state.validated ? [...contactPending].slice(0, 50).map(jid => {
-        const { aliases = [], addressBinding, identityConflict } = contacts[jid] || {};
-        return { jid, name: contactName(jid), aliases, addressBinding, identityConflict };
-      }).filter(contact => contact.name) : [];
+      const contactBatch = [];
+      if (state.validated) {
+        for (const jid of new Set([...priorityContacts, ...contactPending])) {
+          const contact = contactRecord(jid);
+          if (contact.name) contactBatch.push(contact);
+          if (contactBatch.length === 50) break;
+        }
+      }
       if (contactBatch.length) {
         await request('contacts', { contacts: contactBatch });
-        for (const contact of contactBatch) if (contactName(contact.jid) === contact.name) contactPending.delete(contact.jid);
+        for (const contact of contactBatch) {
+          if (JSON.stringify(contactRecord(contact.jid)) === JSON.stringify(contact)) {
+            contactPending.delete(contact.jid);
+            priorityContacts.delete(contact.jid);
+          }
+        }
         store.write('contacts-pending', [...contactPending]);
       }
       void options.transcription?.tick(b, socket);

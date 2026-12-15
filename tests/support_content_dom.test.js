@@ -101,6 +101,57 @@ test('bare WhatsApp row IDs require a server-verified key and reject a prior cha
   } finally { dom.window.close(); }
 });
 
+test('the selected contact gets a badge only while its verified conversation is active', async () => {
+  const { dom, w } = await mount();
+  try {
+    const originalSend = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = message => {
+      if (message.action === 'INDEX') return Promise.resolve({ data: {
+        owner: 'ALSO:also', ownJid: '5491111111111@s.whatsapp.net',
+        chats: [
+          { jid:'123@lid', name:'Tecnoaplicaciones Magali', count:1 },
+          { jid:'456@lid', name:'Otro contacto', count:2 },
+          { jid:'5491100000000@s.whatsapp.net', name:'Sin guardar', count:3 },
+        ],
+        knownChats: [],
+      } });
+      if (message.action === 'MESSAGES') return Promise.resolve({ data: {
+        jid:message.jid, tasks: Array.from({ length:message.jid === '123@lid' ? 1 : 2 },
+          (_, index) => ({ id:String(index), status:'pending' })), messages:[],
+      } });
+      return originalSend(message);
+    };
+    const sidebar = w.document.createElement('div');
+    sidebar.id = 'pane-side';
+    sidebar.innerHTML = '<div role="row"><div aria-selected="true"><span dir="auto">Tecnoaplicaciones Magali</span></div></div>' +
+      '<div role="row"><div aria-selected="false"><span dir="auto">Otro contacto</span></div></div>' +
+      '<div role="row"><div aria-selected="false"><span dir="auto">+54 9 11 0000-0000</span></div></div>';
+    w.document.body.prepend(sidebar);
+    w.fixturePoll();
+    await pause(500);
+    const [first, second, phone] = sidebar.querySelectorAll('[role="row"]');
+    assert.match(first.querySelector('.asisto-task-badge').textContent, /1/);
+    assert.equal(second.querySelector('.asisto-task-badge'), null);
+    assert.match(phone.querySelector('.asisto-task-badge').textContent, /3/);
+
+    first.firstElementChild.setAttribute('aria-selected', 'false');
+    second.firstElementChild.setAttribute('aria-selected', 'true');
+    const heading = w.document.querySelector('#main header');
+    heading.dataset.jid = '456@lid';
+    heading.querySelector('span').textContent = 'Otro contacto';
+    await pause(500);
+    assert.equal(first.querySelector('.asisto-task-badge'), null);
+    assert.equal(second.querySelector('.asisto-task-badge'), null);
+
+    for (const row of w.document.querySelectorAll('#messages [data-id]')) {
+      row.dataset.id = row.dataset.id.replace('123@lid', '456@lid');
+    }
+    await pause(500);
+    assert.equal(first.querySelector('.asisto-task-badge'), null);
+    assert.match(second.querySelector('.asisto-task-badge').textContent, /2/);
+  } finally { dom.window.close(); }
+});
+
 test('the WhatsApp bridge accepts the live device number and rejects conflicting self numbers', async () => {
   const dom = new JSDOM('', { url: 'https://web.whatsapp.com/', runScripts: 'outside-only' });
   const w = dom.window, replies = [];

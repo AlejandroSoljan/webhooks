@@ -392,7 +392,7 @@
     if (!target) return '';
     const explicit = normalizeJid(target.getAttribute('data-id')) || normalizeJid(target.getAttribute('data-jid'));
     if (explicit) return explicit;
-    const exposed = [...target.querySelectorAll('[data-id], [data-jid]')].map(node =>
+    const exposed = [...target.querySelectorAll('[data-id], [data-jid]')].filter(node => !node.closest('[data-asisto-owned]')).map(node =>
       normalizeJid(node.getAttribute('data-id')) || normalizeJid(node.getAttribute('data-jid'))).filter(Boolean);
     const ids = [...new Set(exposed)];
     return ids.length === 1 ? ids[0] : '';
@@ -458,13 +458,23 @@
       }).catch(() => {});
     }
     const targets = [...document.querySelectorAll('#pane-side [role="row"], #pane-side [role="listitem"], #main header')];
+    const selectedElements = [...document.querySelectorAll('#pane-side [aria-selected="true"], #pane-side [aria-current="true"], #pane-side [aria-current="page"]')];
+    const selectedRow = selectedElements.length === 1 ? selectedElements[0].closest('[role="row"], [role="listitem"]') : null;
     const retained = new Set();
     for (const target of targets) {
       const label = contactLabel(target);
       if (!label) continue;
-      const isHeader = target.matches('#main header'), targetJid = isHeader ? jid : directIdentity(target);
+      const isHeader = target.matches('#main header');
+      const labelName = labelText(label);
+      const phoneJid = /^[+\d\s().-]{7,}$/.test(labelName)
+        ? normalizeJid(labelName.replace(/\D/g, '') + '@s.whatsapp.net') : '';
+      const targetJid = isHeader || (jid && target === selectedRow && normalizeName(labelName) === normalizeName(active.name))
+        ? jid : directIdentity(target) || phoneJid;
       const match = targetJid ? AsistoMatch.matchContact(chatIndex, { jid: targetJid }) : null;
       if (!match) continue;
+      const count = targetJid === currentJid && pendingTaskFingerprint !== null
+        ? taskData.tasks.filter(task => task.status === 'pending').length : match.count;
+      if (!count) continue;
       let button = target.querySelector('.asisto-task-badge');
       if (!button) {
         button = document.createElement('button'); button.type = 'button'; button.className = 'asisto-task-badge';
@@ -476,7 +486,6 @@
         });
         label.insertAdjacentElement('afterend', button);
       }
-      const count = targetJid === currentJid ? taskData.tasks.filter(task => task.status === 'pending').length : match.count;
       button.dataset.jid = targetJid; button.textContent = '✓ ' + count;
       button.title = 'Asisto · ' + count + (count === 1 ? ' tarea' : ' tareas');
       button.setAttribute('aria-label', button.title); retained.add(button);

@@ -129,6 +129,55 @@ test('a previously approved desktop automatically starts Baileys, sends QR/messa
   }
 });
 
+test('the agent publishes reciprocal address mappings from its own linked-device store', async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'asisto-agent-test-'));
+  const data = new Map([
+    ['account', { approved:true, token:'fixture-device-token' }],
+    ['contacts', {
+      '5491111111111@s.whatsapp.net': { name:'Patricia' },
+      '5492222222222@s.whatsapp.net': { name:'Otra persona' },
+    }],
+    ['contacts-pending', Array.from({ length:60 }, (_, index) => 'unnamed-' + index)],
+    ['auth:lid-mapping:5491111111111', JSON.stringify('12345')],
+    ['auth:lid-mapping:12345_reverse', JSON.stringify('5491111111111')],
+    ['auth:lid-mapping:5492222222222', JSON.stringify('98765')],
+    ['auth:lid-mapping:98765_reverse', JSON.stringify('5493333333333')],
+  ]);
+  const uploaded = [];
+  let heartbeats = 0;
+  const previousExitCode = process.exitCode;
+  const listeners = new Map(['SIGINT', 'SIGTERM'].map(signal => [signal, new Set(process.listeners(signal))]));
+  try {
+    await run({
+      profile,
+      store: { read:key => data.get(key), write:(key, value) => data.set(key, value) },
+      sleep: async () => new Promise(resolve => setImmediate(resolve)),
+      loadBaileys: async () => ({
+        initAuthCreds: () => ({}), BufferJSON: {},
+        default: () => ({ ev:new EventEmitter(), end() {} }),
+      }),
+      fetchImpl: async (url, options) => {
+        const route = url.split('/').at(-1);
+        if (route === 'contacts') uploaded.push(...JSON.parse(options.body).contacts);
+        const revoked = route === 'heartbeat' && (++heartbeats > 12 || uploaded.length >= 2);
+        return { ok:!revoked, status:revoked ? 401 : 200, json:async () => ({ desired:'connected', validated:true }) };
+      },
+    });
+    const bound = uploaded.filter(contact => contact.addressBinding);
+    assert.equal(bound.length, 2);
+    assert.deepEqual(bound.map(contact => contact.jid).sort(), ['12345@lid', '5491111111111@s.whatsapp.net']);
+    assert.ok(bound.every(contact => contact.addressBinding.pn === '5491111111111@s.whatsapp.net' &&
+      contact.addressBinding.lid === '12345@lid'));
+    assert.equal(uploaded.some(contact => contact.jid === '5492222222222@s.whatsapp.net'), false);
+  } finally {
+    process.exitCode = previousExitCode;
+    for (const [signal, old] of listeners) for (const listener of process.listeners(signal)) if (!old.has(listener)) process.removeListener(signal, listener);
+    assert.equal(path.dirname(path.resolve(profile)), path.resolve(os.tmpdir()));
+    assert.ok(path.basename(profile).startsWith('asisto-agent-test-'));
+    fs.rmSync(profile, { recursive:true, force:true });
+  }
+});
+
 test('a message replay received after upload is sent again for identity recovery', async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'asisto-agent-test-'));
   const data = new Map([['account', { approved: true, token: 'fixture-device-token' }]]);
