@@ -70,6 +70,29 @@ async function authenticatedSession() {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token || '')) throw new Error('agent_not_authorized');
   return { session: await request('/session', token), token };
 }
+async function openSidePanel(tabId) {
+  if (!chrome.sidePanel?.open) return false;
+  try {
+    await chrome.sidePanel.open({ tabId });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function openTasks(tabId, contextReady) {
+  // Invoke open immediately to preserve the browser's user gesture.
+  const [opened] = await Promise.all([openSidePanel(tabId), contextReady]);
+  if (!opened) {
+    await chrome.windows.create({
+      url: chrome.runtime.getURL('panel.html') + '?waTab=' + tabId,
+      type: 'popup',
+      width: 460,
+      height: 780,
+    });
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const fromWhatsApp = sender.tab && sender.url?.startsWith('https://web.whatsapp.com/');
   const panelUrl = chrome.runtime.getURL('panel.html');
@@ -79,8 +102,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || (!fromWhatsApp && !fromPanel)) return false;
   if (message.action === 'OPEN' && fromWhatsApp) {
     const tabId = sender.tab.id;
-    updateChatContext(tabId, message, true)
-      .then(() => chrome.tabs.create({ url: panelUrl + '?waTab=' + tabId }))
+    openTasks(tabId, updateChatContext(tabId, message, true))
       .then(() => reply({ ok: true }), error => reply({ error: error.message || 'panel_open_failed' }));
     return true;
   }
@@ -118,7 +140,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     }
     if (message.action === 'SESSION') return { ...session, csrf: undefined };
     if (message.action === 'INDEX') {
-      if (sender.tab?.id) chrome.sidePanel.setOptions?.({ tabId: sender.tab.id, path: 'panel.html', enabled: true }).catch(() => {});
+      if (sender.tab?.id) chrome.sidePanel?.setOptions?.({ tabId: sender.tab.id, path: 'panel.html', enabled: true }).catch(() => {});
       return { ...await api('/index'), owner: session.tenantId + ':' + session.userId, ownJid };
     }
     if (message.action === 'ACTIVE_CONTEXT' && sender.tab?.id) {
@@ -231,7 +253,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 });
 chrome.action.onClicked.addListener(tab => {
   if (tab.id && tab.url?.startsWith('https://web.whatsapp.com/'))
-    chrome.tabs.create({ url: chrome.runtime.getURL('panel.html') + '?waTab=' + tab.id }).catch(() => {});
+    openTasks(tab.id).catch(() => {});
 });
 chrome.runtime.onInstalled?.addListener(async () => {
   const pages = await chrome.tabs.query({url:'https://asistobot.com.ar/admin/support*'});
