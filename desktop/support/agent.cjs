@@ -272,7 +272,10 @@ async function run(options = {}) {
       if (ids.length && state.validated) {
         const sent = new Set(ids);
         store.write('outbox-index', (store.read('outbox-index') || []).filter(value => !sent.has(value)));
-        for (const id of ids) store.write('outbox:' + id, null);
+        for (const id of ids) {
+          store.write('outbox:' + id, null);
+          seen.delete(id);
+        }
       }
       await request('heartbeat', { queuedMessages: (store.read('outbox-index') || []).length });
     } catch (error) {

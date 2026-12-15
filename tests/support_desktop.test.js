@@ -129,6 +129,55 @@ test('a previously approved desktop automatically starts Baileys, sends QR/messa
   }
 });
 
+test('a message replay received after upload is sent again for identity recovery', async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'asisto-agent-test-'));
+  const data = new Map([['account', { approved: true, token: 'fixture-device-token' }]]);
+  const uploads = [];
+  const message = {
+    key: { id: 'REPLAY0123456789', remoteJid: '123@s.whatsapp.net', fromMe: false },
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    message: { conversation: 'Revisar el sistema' },
+  };
+  let events, replayed = false, heartbeats = 0;
+  const previousExitCode = process.exitCode;
+  const listeners = new Map(['SIGINT', 'SIGTERM'].map(signal => [signal, new Set(process.listeners(signal))]));
+  try {
+    await run({
+      profile,
+      store: { read: key => data.get(key), write: (key, value) => data.set(key, value) },
+      sleep: async () => {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        if (uploads.length === 1 && !replayed && !data.get('outbox-index')?.length) {
+          replayed = true;
+          events.emit('messages.upsert', { messages: [message] });
+        }
+      },
+      loadBaileys: async () => ({
+        initAuthCreds: () => ({}), BufferJSON: {}, normalizeMessageContent: value => value,
+        default() {
+          events = new EventEmitter();
+          setImmediate(() => events.emit('messages.upsert', { messages: [message] }));
+          return { ev: events, end() {} };
+        },
+      }),
+      fetchImpl: async (url, options) => {
+        const route = url.split('/').at(-1);
+        if (route === 'messages') uploads.push(...JSON.parse(options.body).messages);
+        const revoked = route === 'heartbeat' && (++heartbeats > 30 || uploads.length >= 2);
+        return { ok: !revoked, status: revoked ? 401 : 200, json: async () => ({ desired: 'connected', validated: true }) };
+      },
+    });
+    assert.equal(replayed, true);
+    assert.deepEqual(uploads.map(row => row.id), [message.key.id, message.key.id]);
+  } finally {
+    process.exitCode = previousExitCode;
+    for (const [signal, old] of listeners) for (const listener of process.listeners(signal)) if (!old.has(listener)) process.removeListener(signal, listener);
+    assert.equal(path.dirname(path.resolve(profile)), path.resolve(os.tmpdir()));
+    assert.ok(path.basename(profile).startsWith('asisto-agent-test-'));
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
 test('an oversized legacy outbox record does not block later messages', async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'asisto-agent-test-'));
   const stored = { jid: '123@s.whatsapp.net', fromMe: false, name: 'Agenda', at: new Date().toISOString(), historical: false };
