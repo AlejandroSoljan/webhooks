@@ -5,23 +5,19 @@ const { runInNewContext } = require('node:vm');
 const { JSDOM } = require('jsdom');
 
 test('background checks the live chat before reading or mutating a task', async () => {
-  const data = new Map(), requests = [], listeners = [], popups = [];
+  const data = new Map(), requests = [], listeners = [], sidebars = [];
   const extensionId = 'a'.repeat(32), owner = 'ALSO:active', tabId = 5;
   const ownJid = '5491111111111@s.whatsapp.net';
   const old = { owner, jid: '123@lid', contextEpoch: 100 };
   const next = { owner, jid: '456@lid', contextEpoch: 101 };
-  let rendered = old, allowSidebar = false;
+  let rendered = old;
   const chrome = {
     runtime: {
       id: extensionId,
       getURL: path => 'chrome-extension://' + extensionId + '/' + path,
       onMessage: { addListener: listener => listeners.push(listener) },
     },
-    sidePanel: { async open({ tabId: sidebarTab }) {
-      assert.equal(sidebarTab, tabId);
-      if (!allowSidebar) throw new Error('side panel unavailable');
-    } },
-    windows: { async create(popup) { popups.push(popup); } },
+    sidePanel: { async open({ tabId: sidebarTab }) { sidebars.push(sidebarTab); } },
     tabs: { async sendMessage(id, query) {
       return { ownJid, active: id === tabId && query.action === 'VERIFY_CHAT_CONTEXT' &&
         ['owner','jid','contextEpoch'].every(key => query[key] === rendered[key]) };
@@ -52,17 +48,9 @@ test('background checks the live chat before reading or mutating a task', async 
   await send({ action: 'SET_CONTEXT', name: 'Segundo', ...next }, whatsapp);
   const staleOpen = await send({ action: 'OPEN', ...old }, whatsapp);
   assert.equal(staleOpen.error, 'chat_context_changed');
-  assert.equal(popups.length, 0);
-  allowSidebar = true;
   assert.equal((await send({ action: 'OPEN', name:'Segundo', ...next }, whatsapp)).ok, true);
-  assert.equal(popups.length, 0);
-  allowSidebar = false;
-  assert.equal((await send({ action: 'OPEN', name:'Segundo', ...next }, whatsapp)).ok, true);
-  assert.equal(popups.length, 1);
-  const [{ url, type, width, height }] = popups;
-  assert.equal(url, chrome.runtime.getURL('panel.html') + '?waTab=5');
-  assert.deepEqual({ type, width, height }, { type:'popup', width:460, height:780 });
-  const standalone = { ...panel, url };
+  assert.deepEqual(sidebars, [tabId, tabId]);
+  const standalone = { ...panel, url: chrome.runtime.getURL('panel.html') + '?waTab=5' };
   await send({ action: 'DETAIL', id: 'task-new', ...next, tabId }, standalone);
   assert.equal(listeners[0]({ action:'DETAIL', id:'task-new', ...next, tabId:9 }, standalone, () => {}), false);
   const delayed = await send({ action: 'SET_CONTEXT', name: 'Primero', ...old }, whatsapp);

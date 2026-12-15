@@ -70,27 +70,9 @@ async function authenticatedSession() {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token || '')) throw new Error('agent_not_authorized');
   return { session: await request('/session', token), token };
 }
-async function openSidePanel(tabId) {
-  if (!chrome.sidePanel?.open) return false;
-  try {
-    await chrome.sidePanel.open({ tabId });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function openTasks(tabId, contextReady) {
   // Invoke open immediately to preserve the browser's user gesture.
-  const [opened] = await Promise.all([openSidePanel(tabId), contextReady]);
-  if (!opened) {
-    await chrome.windows.create({
-      url: chrome.runtime.getURL('panel.html') + '?waTab=' + tabId,
-      type: 'popup',
-      width: 460,
-      height: 780,
-    });
-  }
+  await Promise.all([chrome.sidePanel.open({ tabId }), contextReady]);
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
