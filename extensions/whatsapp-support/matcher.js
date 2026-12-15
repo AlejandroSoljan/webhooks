@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.294 | Fecha: 2026-10-15
+// Asisto | Version: 5.00.369 | Fecha: 2026-12-15
 (function(root) {
   const normalize = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase().replace(/\s+/g, ' ');
   const displayName = value => normalize(normalize(value).replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]/gu, ''));
@@ -29,6 +29,23 @@
     if (candidates.some(chat => !aliases.has(chat.jid) && !chat.aliases?.some(alias => aliases.has(alias)))) return null;
     return { jid: first.jid, name: first.name, count: candidates.reduce((sum, chat) => sum + chat.count, 0) };
   }
-  root.AsistoMatch = { matchContact, indexContacts };
+  function matchNamedContact(chats, contacts, { name = '' } = {}) {
+    const key = displayName(name);
+    if (!key || !Array.isArray(contacts)) return null;
+    // A display name is useful only when WhatsApp's full local contact
+    // directory says it belongs to exactly one identity. The server task
+    // index then has to independently recognize one of that identity's
+    // verified JID aliases. This lets us mark unopened rows without guessing
+    // from a label that may be shared by multiple chats.
+    const candidates = contacts.filter(contact => displayName(contact?.name) === key);
+    if (candidates.length !== 1) return null;
+    const matches = new Map();
+    for (const alias of new Set(candidates[0].aliases || [])) {
+      const match = matchContact(chats, { jid: alias });
+      if (match) matches.set(match.jid, match);
+    }
+    return matches.size === 1 ? matches.values().next().value : null;
+  }
+  root.AsistoMatch = { matchContact, matchNamedContact, indexContacts };
   if (typeof module !== 'undefined') module.exports = root.AsistoMatch;
 })(globalThis);

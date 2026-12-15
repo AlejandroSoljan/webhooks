@@ -1,7 +1,8 @@
-// Asisto | Version: 5.00.366 | Fecha: 2026-12-15
+// Asisto | Version: 5.00.369 | Fecha: 2026-12-15
 (() => {
   let owner = '', confirmedOwnJid = '', timer, stopped = false, currentJid = '', currentName = '', taskData = { tasks: [], messages: [] }, anchorId = '';
   const addressBook = new Map(), selected = new Map(), controls = new Map();
+  let addressBookReady = false;
   let assignmentBusy = false, messageRequest = 0, tasksInFlight = null, indexInFlight = null, visibleCaptureTimer = null, visibleCaptureBusy = false, visibleCaptureRetryAt = 0;
   let pendingTaskFingerprint = null, lastConfirmed = null, contextEpoch = 0;
   const capturedVisibleMessages = new Set();
@@ -413,7 +414,7 @@
     const evidence = [directIdentity(header), ...selected.filter(row => row.name).map(row => row.jid)].filter(Boolean);
     const jid = actualIds[0] || evidence[0] || '';
     if (!jid || evidence.some(id => !sameAddress(jid, id)) || actualIds.some(id => !sameAddress(jid, id))) return { jid: '', name };
-    const named = [...addressBook.values()].filter(contact => normalizeName(contact.name) === normalizeName(name));
+    const named = addressBookReady ? [...addressBook.values()].filter(contact => normalizeName(contact.name) === normalizeName(name)) : [];
     const known = AsistoMatch.matchContact(knownContacts, { name });
     const verifiedSelection = rows.length > 0 && selected.some(row => normalizeName(row.name) === normalizeName(name)) &&
       !!known && sameAddress(jid, known.jid);
@@ -430,7 +431,7 @@
       return sender && normalizeName(sender) === normalizeName(name);
     });
     const matchingPhone = sameAddress(jid, normalizeJid(/^[+\d\s().-]{7,}$/.test(name) ? name.replace(/\D/g, '') + '@s.whatsapp.net' : ''));
-    const namedMatch = named.length === 1 && named[0].aliases.some(id => sameAddress(jid, id));
+    const namedMatch = addressBookReady && named.length === 1 && named[0].aliases.some(id => sameAddress(jid, id));
     if (!evidence.length && !repeat && !matchingSender && !matchingPhone && !namedMatch && !verifiedSelection) return { jid: '', name };
     return { jid, name };
   }
@@ -470,8 +471,10 @@
         ? normalizeJid(labelName.replace(/\D/g, '') + '@s.whatsapp.net') : '';
       const targetJid = isHeader || (jid && target === selectedRow && normalizeName(labelName) === normalizeName(active.name))
         ? jid : directIdentity(target) || phoneJid;
-      const match = targetJid ? AsistoMatch.matchContact(chatIndex, { jid: targetJid }) : null;
+      const match = targetJid ? AsistoMatch.matchContact(chatIndex, { jid: targetJid })
+        : addressBookReady ? AsistoMatch.matchNamedContact(chatIndex, [...addressBook.values()], { name: labelName }) : null;
       if (!match) continue;
+      const badgeJid = targetJid || match.jid;
       const count = targetJid === currentJid && pendingTaskFingerprint !== null
         ? taskData.tasks.filter(task => task.status === 'pending').length : match.count;
       if (!count) continue;
@@ -486,7 +489,7 @@
         });
         label.insertAdjacentElement('afterend', button);
       }
-      button.dataset.jid = targetJid; button.textContent = '✓ ' + count;
+      button.dataset.jid = badgeJid; button.textContent = '✓ ' + count;
       button.title = 'Asisto · ' + count + (count === 1 ? ' tarea' : ' tareas');
       button.setAttribute('aria-label', button.title); retained.add(button);
     }
@@ -529,9 +532,9 @@
     return indexInFlight;
   }
   window.addEventListener('message', event => {
-    if (event.source !== window || event.origin !== location.origin || event.data?.source !== 'asisto-whatsapp-contacts-v1' || !Array.isArray(event.data.contacts)) return;
+    if (event.source !== window || event.origin !== location.origin || event.data?.source !== 'asisto-whatsapp-contacts-v1') return;
     let changed = false;
-    for (const contact of event.data.contacts) {
+    for (const contact of Array.isArray(event.data.contacts) ? event.data.contacts : []) {
       if (typeof contact?.name !== 'string' || !Array.isArray(contact.aliases)) continue;
       const aliases = [...new Set(contact.aliases.map(normalizeJid).filter(Boolean))].sort();
       const group = aliases.some(alias => alias.endsWith('@g.us'));
@@ -541,7 +544,11 @@
       if (previous?.name === contact.name) continue;
       addressBook.set(key, { name: contact.name, aliases }); changed = true;
     }
-    if (changed) scheduleUpdate();
+    if (event.data.complete === true) {
+      const newlyReady = !addressBookReady;
+      addressBookReady = true;
+      if (changed || newlyReady) scheduleUpdate();
+    } else if (changed && addressBookReady) scheduleUpdate();
   });
   chrome.runtime.onMessage?.addListener((message, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || !['GET_WHATSAPP_SELF', 'VERIFY_CHAT_CONTEXT'].includes(message.action)) return false;

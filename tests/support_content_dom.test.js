@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.269 | Fecha: 2026-09-29
+// Asisto | Version: 5.00.369 | Fecha: 2026-12-15
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -176,6 +176,82 @@ test('the WhatsApp bridge accepts the live device number and rejects conflicting
     request();
     assert.deepEqual(replies, [`${pn}@s.whatsapp.net`, '', '', `${pn}@s.whatsapp.net`, '']);
     await pause(0);
+  } finally { dom.window.close(); }
+});
+
+test('all unopened chat rows get their own pending badge from a unique WhatsApp identity', async () => {
+  const { dom, w } = await mount();
+  try {
+    const originalSend = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = message => {
+      if (message.action === 'INDEX') return Promise.resolve({ data: {
+        owner: 'ALSO:also', ownJid: '5491000000000@s.whatsapp.net',
+        chats: [
+          { jid:'111@lid', aliases:['111@lid','5499111111111@s.whatsapp.net'], name:'Patricia Solían', count:2 },
+          { jid:'222@lid', aliases:['222@lid','5499222222222@s.whatsapp.net'], name:'Transcur Conrado', count:1 },
+        ],
+        knownChats: [],
+      } });
+      return originalSend(message);
+    };
+    const sidebar = w.document.createElement('div');
+    sidebar.id = 'pane-side';
+    sidebar.innerHTML = '<div role="row"><div aria-selected="false"><span dir="auto">Patricia Solían</span></div></div>' +
+      '<div role="row"><div aria-selected="false"><span dir="auto">Transcur Conrado</span></div></div>';
+    w.document.body.prepend(sidebar);
+    w.dispatchEvent(new w.MessageEvent('message', { source:w, origin:w.location.origin, data: {
+      source:'asisto-whatsapp-contacts-v1', contacts:[
+        { name:'Patricia Solían', aliases:['111@lid','5499111111111@s.whatsapp.net'] },
+        { name:'Transcur Conrado', aliases:['222@lid','5499222222222@s.whatsapp.net'] },
+      ],
+    } }));
+    w.fixturePoll();
+    await pause(300);
+    assert.equal(sidebar.querySelector('.asisto-task-badge'), null, 'do not trust a partially delivered contact directory');
+    w.dispatchEvent(new w.MessageEvent('message', { source:w, origin:w.location.origin, data: {
+      source:'asisto-whatsapp-contacts-v1', complete:true,
+    } }));
+    w.fixturePoll();
+    await pause(500);
+    const [patricia, conrado] = sidebar.querySelectorAll('[role="row"]');
+    assert.equal(patricia.querySelector('.asisto-task-badge')?.dataset.jid, '111@lid');
+    assert.equal(conrado.querySelector('.asisto-task-badge')?.dataset.jid, '222@lid');
+    assert.equal(patricia.querySelector('.asisto-task-badge').textContent, '✓ 2');
+    assert.equal(conrado.querySelector('.asisto-task-badge').textContent, '✓ 1');
+
+    patricia.firstElementChild.setAttribute('aria-selected', 'false');
+    conrado.firstElementChild.setAttribute('aria-selected', 'true');
+    w.document.querySelector('#main header span').textContent = 'Transcur Conrado';
+    w.document.querySelector('#main header').dataset.jid = '222@lid';
+    await pause(500);
+    assert.equal(patricia.querySelector('.asisto-task-badge')?.dataset.jid, '111@lid');
+    assert.equal(conrado.querySelector('.asisto-task-badge')?.dataset.jid, '222@lid');
+  } finally { dom.window.close(); }
+});
+
+test('duplicate WhatsApp display names never inherit another contact task badge', async () => {
+  const { dom, w } = await mount();
+  try {
+    const originalSend = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = message => message.action === 'INDEX' ? Promise.resolve({ data: {
+      owner:'ALSO:also', ownJid:'5491111111111@s.whatsapp.net',
+      chats:[{ jid:'111@lid', name:'Patricia', count:2 }], knownChats:[],
+    } }) : originalSend(message);
+    const sidebar = w.document.createElement('div');
+    sidebar.id = 'pane-side';
+    sidebar.innerHTML = '<div role="row"><div aria-selected="false"><span dir="auto">Patricia</span></div></div>';
+    w.document.body.prepend(sidebar);
+    w.dispatchEvent(new w.MessageEvent('message', { source:w, origin:w.location.origin, data: {
+      source:'asisto-whatsapp-contacts-v1', contacts:[
+        { name:'Patricia', aliases:['111@lid'] }, { name:' Patricia ', aliases:['222@lid'] },
+      ],
+    } }));
+    w.dispatchEvent(new w.MessageEvent('message', { source:w, origin:w.location.origin, data: {
+      source:'asisto-whatsapp-contacts-v1', complete:true,
+    } }));
+    w.fixturePoll();
+    await pause(500);
+    assert.equal(sidebar.querySelector('.asisto-task-badge'), null);
   } finally { dom.window.close(); }
 });
 

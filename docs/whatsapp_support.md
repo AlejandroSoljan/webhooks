@@ -243,6 +243,12 @@ La ficha muestra el valor exacto `tipo_cliente`: Abonado verde, No Abonado rojo;
 
 Distribución: carpeta habitual Z: y `static/downloads/AsistoChrome-1.0.54.zip`. Guardar ediciones y terminar selecciones antes de recargar extensión/WhatsApp; no desinstalar ni borrar sesiones. Pruebas API de categorías/aliases/aislamiento y DOM de carreras, caché, texto seguro y preservación de edición.
 
+## Marcas de tareas en toda la lista de chats (5.00.369 / extensión 1.0.90)
+
+La lista muestra en forma automática la cantidad de tareas pendientes de cada conversación aunque no esté abierta. Para una fila que no expone un número ni un JID, se espera que WhatsApp entregue la agenda completa; el nombre visible debe coincidir con un único registro local y uno de sus JID debe coincidir con el índice de tareas del mismo usuario, incluidos sus alias verificados LID/PN. Los nombres repetidos o sin coincidencia de identidad no reciben marca; nunca se usan como sustituto de la verificación de conversación. Las filas con identidad explícita siguen usando ese identificador. Al cambiar rápidamente de chat, cada marca conserva el JID de su fila y las tareas del panel siguen la conversación activa verificada.
+
+Pruebas DOM: marcas en varias conversaciones cerradas, conteo por conversación durante un cambio de selección y rechazo de nombres duplicados. No modifica tareas, exclusiones ni tickets. Paquete de extensión: `AsistoChrome-1.0.90.zip`.
+
 ## Rendimiento de extensión 1.0.53 (5.00.294)
 
 Agenda deduplicada por alias e índices reutilizables de teléfono/nombre evitan reconstruir y recorrer toda la agenda por cada chat. La sincronización de nombres agrupa lotes secuenciales, conserva su caché separada de nombres visibles y actualiza el índice una vez al finalizar. Consultas concurrentes de índice o mensajes comparten la operación en curso; después de asignar mensajes se solicita lectura nueva. Conserva guardas de usuario, chat y respuesta atrasada.
