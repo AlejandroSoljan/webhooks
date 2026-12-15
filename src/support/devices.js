@@ -13,7 +13,7 @@ const whatsappNumber = value => {
   return /^\d{7,15}$/.test(digits) ? digits : '';
 };
 function createDeviceRouter({ getService, publicOrigin }) {
-  const router = express.Router(), starts = new Map(), activeWork = new Map(), maintenanceAt = new Map();
+  const router = express.Router(), starts = new Map(), activeWork = new Map(), maintenanceAt = new Map(), audioResumeAt = new Map();
   router.use(express.json({ limit: '128kb' }));
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -192,6 +192,12 @@ function createDeviceRouter({ getService, publicOrigin }) {
       if (s.transcribe) await s.col('jobs').updateMany({ ...ctx.scope, state: { $in: ['pending', 'failed'] }, error: 'transcription_provider_required', transcriptionRecoveryV1: { $ne: true } }, {
         $set: { state: 'pending', attempts: 0, dueAt: s.now(), transcriptionRecoveryV1: true }, $unset: { error: '' },
       });
+      const now = +s.now();
+      if (s.transcribe && (audioResumeAt.get(ctx.id) || 0) <= now - 60000) {
+        audioResumeAt.set(ctx.id, now);
+        for (const [id, at] of audioResumeAt) if (at < now - 3600000) audioResumeAt.delete(id);
+        await s.resumeDesktopAudio(ctx.scope, () => assertLease(s, ctx));
+      }
       await s.repairQueue(ctx.scope);
       if (await s.runOne(() => assertLease(s, ctx), ctx.scope)) return { processed: true };
       if ((maintenanceAt.get(ctx.id) || 0) > +s.now() - 60000) return { processed: false };

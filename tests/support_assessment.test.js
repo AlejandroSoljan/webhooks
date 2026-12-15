@@ -14,6 +14,11 @@ test('test and automatic notice are context, but real requests and closure are r
  assert.equal(contextOnly(rows(['Hola, no puedo imprimir','Gracias'])),false);
  assert.equal(contextOnly(rows(['CORREGIDO'])),false);
 });
+test('a greeting next to a missing voice note is not an actionable task until the request arrives',()=>{
+  assert.equal(contextOnly(rows(['Te consulto.?',''])),true);
+  assert.equal(contextOnly(rows(['Te consulto.?','No podemos entrar al sistema'])),false);
+});
+
 test('closed assessment requires an exact completion quote and rejects contradictions or courtesy',()=>{
  const m=rows(['No imprime','Listo, ahí está solucionado','Muchas gracias']);
  const p={status:'Cerrado RESUELTO',resolutionMessage:1,resolutionQuote:'ahí está solucionado',description:'El operador confirmó la solución.'};

@@ -261,6 +261,33 @@ test('visible WhatsApp text is authenticated, deduplicated, and queued for the n
  const foreign=await call('/messages/visible',{jid,name:'Contacto',messages:[{...message,jid:'999999@s.whatsapp.net'}]},{'test-user':'other'});
  assert.equal(foreign.status,200);assert.equal(foreign.data.accepted,0);assert.equal(await service.col('messages').countDocuments({'tenantId':scope.tenantId,'userId':'other',jid}),0);
 });
+test('message analysis follows the live job instead of the ingestion flag',async()=>{
+  const jid='123@lid';
+  await service.ingest(scope,{id:'request-1',jid,fromMe:false,at:new Date(),text:'Revisar la sesión'});
+  const path='/messages?jid='+encodeURIComponent(jid), jobId=scopedId(scope,'job',jid,'live');
+  const state=async()=>{const result=await call(path);assert.equal(result.status,200);return result.data.messages[0];};
+  assert.equal((await state()).analysis,'pending');
+  await service.col('jobs').updateOne({_id:jobId},{$set:{state:'failed'}});
+  assert.equal((await state()).analysis,'failed');
+  await service.col('jobs').updateOne({_id:jobId},{$set:{state:'done',completedAt:new Date()}});
+  const finished=await state();
+  assert.equal(finished.queued,true);
+  assert.equal(finished.analysis,null);
+});
+
+test('audio overview distinguishes missing media, active transcription and saved text',async()=>{
+  const jid='123@lid';
+  const {id:messageId}=await service.ingest(scope,{id:'audio-metadata',jid,fromMe:false,at:new Date(),text:'',audio:{seconds:12}});
+  const status=async()=>{const result=await call('/messages?jid='+encodeURIComponent(jid));return result.data.messages[0].audioStatus;};
+  assert.equal(await status(),'missing');
+  await service.col('messages').updateOne({_id:messageId,...scope},{$set:{payload:vault.seal({text:'',raw:'fixture'},messageId)}});
+  assert.equal(await status(),'pending');
+  await service.col('local_transcriptions').insertOne({_id:messageId,...scope,jid,state:'processing'});
+  assert.equal(await status(),'processing');
+  await service.col('messages').updateOne({_id:messageId,...scope},{$set:{payload:vault.seal({text:'Revisar el sistema',raw:'fixture',transcribed:true},messageId)}});
+  assert.equal(await status(),'transcribed');
+});
+
 test('visible capture does not recreate a saved task when Baileys already stored the same message under a contact alias',async()=>{
  const canonical='123@lid',alias='5491234567890@s.whatsapp.net',at=new Date(Date.now()-20000),body='El cliente confirmó que ya quedó resuelto';
  await service.col('contacts').insertOne({_id:scopedId(scope,'contact',canonical),...scope,jid:canonical,name:'Cliente',aliases:[canonical,alias]});

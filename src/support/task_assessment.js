@@ -6,6 +6,7 @@ function contextOnly(messages) {
     return !t || (m.fromMe && /^este es un mensaje automatico[\s.!:]*estoy fuera de mi horario laboral/.test(t)) ||
       /^(?:prueba|test|hola|hola ale|buen dia|buenos dias|buenas tardes|buenas noches|ok|oka|okaa|dale|dale dale|gracias|muchas gracias|perfecto|joya)[\s!.,:;]*$/.test(t) ||
       /^(?:(?:ah|ha)[\s,]+)?(?:listo|ya esta)(?:[\s,]+(?:joya|gracias|muchas gracias))?[\s!.,:;]*$/.test(t) ||
+      /^(?:te consulto|les consulto|una consulta|como estas|como andas|ale buen dia)[\s!.,:;?¿]*$/.test(t) ||
       /^[\s\p{P}\p{S}]+$/u.test(t);
   });
 }

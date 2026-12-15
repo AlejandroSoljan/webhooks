@@ -336,6 +336,63 @@ test('an unavailable audio in the incoming batch never produces an incomplete dr
   assert.equal((await service.col('jobs').findOne(scope)).state, 'pending');
 });
 
+test('an exact Baileys audio replay hydrates an empty recording and restarts only eligible work once', async () => {
+  const local = require('../src/support/local_transcription');
+  const audio = { seconds: 8, bytes: 1000, mimetype: 'audio/ogg' };
+  const raw = (row, originalId = row.id) => JSON.stringify({
+    key: { remoteJid: row.jid, id: originalId, fromMe: row.fromMe },
+    message: { audioMessage: { directPath: '/fixture' } },
+  });
+  const live = message('missing-raw', 0, { text: '', audio });
+  const transcribed = message('already-transcribed', 0, { jid: '124@s.whatsapp.net', text: '', audio });
+  const excluded = message('excluded-audio', 0, { jid: '125@s.whatsapp.net', text: '', audio });
+  const archived = message('old-history-audio', 0, { jid: '126@s.whatsapp.net', at: new Date(+now - 31 * 86400000), text: '', audio });
+  await local.settings(service, scope, { mode: 'local' });
+  await service.saveConfig(scope, { excludedJids: [excluded.jid] });
+  const [liveMsg, protectedMsg, excludedMsg, archivedMsg] = await Promise.all([
+    service.ingest(scope, live), service.ingest(scope, transcribed), service.ingest(scope, excluded),
+    service.ingest(scope, archived, { historical: true }),
+  ]);
+  const previousTranscript = vault.seal({ text: 'Texto de la transcripción original', raw: null, transcribed: true }, protectedMsg.id);
+  await service.col('messages').updateOne({ _id: protectedMsg.id, ...scope }, { $set: { payload: previousTranscript } });
+  await service.col('local_transcriptions').insertMany([
+    { _id: liveMsg.id, ...scope, jid: live.jid, state: 'failed', error: 'local_audio_unavailable_or_too_large', updatedAt: now },
+    { _id: protectedMsg.id, ...scope, jid: transcribed.jid, state: 'failed', error: 'local_transcription_empty', updatedAt: now },
+  ]);
+  const liveJob = scopedId(scope, 'job', live.jid, 'live');
+  await service.col('jobs').updateOne({ _id: liveJob, ...scope }, { $set: { state: 'done' } });
+  now = new Date(+now + 180001);
+
+  assert.equal((await service.ingest(scope, { ...live, raw: raw(live, 'other-message') })).duplicate, true);
+  assert.equal((await service.col('local_transcriptions').findOne({ _id: liveMsg.id, ...scope })).state, 'failed');
+  const replays = await Promise.all([
+    service.ingest(scope, { ...live, raw: raw(live) }),
+    service.ingest(scope, { ...live, raw: raw(live) }),
+  ]);
+  assert.equal(replays.filter(result => result.audioRecovered).length, 1);
+  const hydrated = await service.col('messages').findOne({ _id: liveMsg.id, ...scope });
+  assert.equal(vault.open(hydrated.payload, hydrated._id).raw, raw(live));
+  assert.deepEqual(hydrated.at, live.at);
+  assert.equal(await service.col('messages').countDocuments({ ...scope, id: live.id }), 1);
+  assert.equal((await service.col('local_transcriptions').findOne({ _id: liveMsg.id, ...scope })).state, 'pending');
+  const next = await service.col('jobs').findOne({ _id: liveJob, ...scope });
+  assert.equal(next.state, 'pending');
+  assert.deepEqual(next.dueAt, now);
+  assert.equal(await service.col('jobs').countDocuments({ ...scope, jid: live.jid }), 1);
+
+  await service.ingest(scope, { ...transcribed, raw: raw(transcribed) });
+  await service.ingest(scope, { ...excluded, raw: raw(excluded) });
+  await service.ingest(scope, { ...archived, raw: raw(archived) }, { historical: true });
+  assert.deepEqual((await service.col('messages').findOne({ _id: protectedMsg.id, ...scope })).payload, previousTranscript);
+  assert.equal((await service.col('local_transcriptions').findOne({ _id: protectedMsg.id, ...scope })).error, 'local_transcription_empty');
+  const excludedRow = await service.col('messages').findOne({ _id: excludedMsg.id, ...scope });
+  assert.equal(vault.open(excludedRow.payload, excludedRow._id).raw, null);
+  assert.equal(await service.col('jobs').countDocuments({ ...scope, jid: excluded.jid }), 0);
+  const archivedRow = await service.col('messages').findOne({ _id: archivedMsg.id, ...scope });
+  assert.equal(vault.open(archivedRow.payload, archivedRow._id).raw, raw(archived));
+  assert.equal(await service.col('jobs').countDocuments({ ...scope, jid: archived.jid }), 0);
+});
+
 test('a terminal local audio failure lets readable requests through without inventing an audio-only task', async () => {
   const local = require('../src/support/local_transcription');
   const unreadable = { text: '', audio: { seconds: 1 }, raw: 'fixture' };

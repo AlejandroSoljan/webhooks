@@ -1,17 +1,22 @@
-Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+Asisto | Version: 5.00.366 | Fecha: 2026-12-15
+
+ACTUALIZAR UNA INSTALACION EXISTENTE
+1. Extrae el ZIP completo y ejecuta Actualizar.cmd con el mismo usuario de
+   Windows que usa Asisto. El asistente copia la extension y actualiza el
+   agente instalado. Conserva la vinculacion de WhatsApp, el perfil y la cola.
+2. Cuando aparezca "Extension copiada", pulsa Recargar en chrome://extensions
+   para Asisto. Luego recarga WhatsApp Web.
+3. En la consola de Actualizar.cmd podes ver el resultado del agente y la ruta
+   de su registro si Windows no confirma el inicio.
 
 TRANSCRIPCION LOCAL EN ESPANOL
-1. Si ya tenes el agente instalado, extrae todo este ZIP y ejecuta Actualizar.cmd
-   con el mismo usuario de Windows. Conserva el perfil y la vinculacion WhatsApp.
-2. Actualiza la extension con la carpeta Extension de este ZIP (version 1.0.79),
-   pulsa Recargar en chrome://extensions y recarga WhatsApp Web.
-3. En el engranaje de la extension, abri Transcripcion de audios.
-4. Elegi Local en esta PC - Espanol y pulsa Aplicar modo. Desde ese momento
+1. En el engranaje de la extension, abri Transcripcion de audios.
+2. Elegi Local en esta PC - Espanol y pulsa Aplicar modo. Desde ese momento
    el servidor no envia audios a OpenAI, aunque falte descargar el modelo.
-5. Pulsa Descargar modelo y motor local. Espera hasta Modelo listo.
+3. Pulsa Descargar modelo y motor local. Espera hasta Modelo listo.
    Descarga aproximada: 590 MB. Requiere Windows x64, espacio para extraer
    el motor y guardar el modelo, y una PC encendida con el agente ejecutandose.
-6. Si falla un audio, revisa el estado y usa Reintentar audios pendientes.
+4. Si falla un audio, revisa el estado y usa Reintentar audios pendientes.
 
 Modelo: Whisper Small multilingue, idioma fijado a es, CPU INT8.
 Motor: faster-whisper 1.2.1 / CTranslate2 4.6.2 / PyAV 16.0.1.
@@ -30,12 +35,6 @@ INSTALACION NUEVA: ejecuta Instalar.cmd y segui la vinculacion habitual.
 Asisto | Version: 5.00.178 | Fecha: 2026-09-20
 
 AGENTE PERSONAL DE WHATSAPP PARA WINDOWS
-
-SI YA ESTA INSTALADO: extrae todo el ZIP y ejecuta Actualizar.cmd
-desde el mismo usuario de Windows que utiliza Asisto. Actualiza solo el codigo
-del agente instalado, hace respaldo y reinicia el supervisor del mismo perfil.
-Conserva las credenciales, la cola y las tareas. No cambia la extension ni
-instala dependencias. No pide un QR nuevo por actualizar el codigo.
 
 1. Descomprimi todos los archivos y ejecuta Instalar.cmd.
 2. El instalador prepara Baileys y copia la extension en una carpeta permanente.

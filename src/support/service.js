@@ -2,12 +2,14 @@
 const crypto = require('node:crypto');
 const taskGrouping = require('./task_grouping');
 const MAX_TASK_ATTEMPTS = 3;
-const AUDIO_WITHOUT_TEXT = new Set(['local_transcription_unavailable', 'audio_file_unavailable', 'audio_limit_exceeded', 'invalid_audio_path']);
+const AUDIO_WITHOUT_TEXT = new Set(['local_transcription_unavailable', 'audio_file_unavailable', 'audio_limit_exceeded', 'invalid_audio_path', 'desktop_audio_required']);
+const RETRYABLE_RECOVERED_AUDIO = ['local_audio_unavailable_or_too_large', 'local_audio_or_connection_failed'];
 const { fail, scopedId, hash, settings, excluded, groupTasks, analyze, ANALYZER_VERSION, GROUPING_VERSION, text, range } = require('./core');
 
 class SupportService {
-  constructor(db, vault, { transcribe = null, titleAnalyzer = null, now = () => new Date() } = {}) {
+  constructor(db, vault, { transcribe = null, titleAnalyzer = null, now = () => new Date(), allowPaidTranscription = true } = {}) {
     this.db = db; this.vault = vault; this.transcribe = transcribe; this.titleAnalyzer = titleAnalyzer; this.now = now;
+    this.allowPaidTranscription = allowPaidTranscription;
   }
   col(name) { return this.db.collection(`support_${name}`); }
   async captureHistoryResume(scope) {
@@ -79,6 +81,7 @@ class SupportService {
     if (cacheId) { const cached = await this.col('transcripts').findOne({ _id: cacheId, ...scope, state: 'done' }); if (cached) return applyCached(cached); }
     if (!payload.raw) fail('audio_file_unavailable', 422);
     await require('./local_transcription').requireLocal(this, scope, row);
+    if (!this.allowPaidTranscription) fail('desktop_audio_required', 409);
     if (!this.transcribe) fail('transcription_provider_required', 422);
     let claim = null;
     if (cacheId) {
@@ -157,6 +160,39 @@ class SupportService {
     }, { upsert: true });
     return { jid, ...identity };
   }
+  async retryRecoveredLocalAudio(scope, row) {
+    if (!row.audioRecoveredAt || row.audio?.seconds > 1800 || row.audio?.bytes > 32 * 1024 * 1024) return;
+    await this.col('local_transcriptions').updateOne({
+      _id: row._id, ...scope, state: 'failed', error: { $in: RETRYABLE_RECOVERED_AUDIO },
+      $or: [{ updatedAt: { $lte: row.audioRecoveredAt } }, { updatedAt: { $exists: false } }],
+    }, {
+      $set: { state: 'pending', updatedAt: this.now() },
+      $unset: { error: '', claim: '', leaseUntil: '' },
+    });
+  }
+  async hydrateAudioReplay(scope, row, message, boundary) {
+    if (!row?.audio || row.taskExcluded || !message.audio || typeof message.raw !== 'string' ||
+        !message.raw || message.raw.length > 64000 || (message.source && message.source !== 'baileys')) return false;
+    const payload = this.vault.open(row.payload, row._id);
+    if (payload.raw || payload.transcribed || String(payload.text || '').trim()) return false;
+    let replay;
+    try { replay = JSON.parse(message.raw); } catch { return false; }
+    const fromMe = !!message.fromMe;
+    if (!replay?.message || replay.key?.remoteJid !== message.jid || replay.key?.id !== message.id || !!replay.key?.fromMe !== fromMe) return false;
+    const live = this.liveEvidence(scope, row, boundary || (row.historical ? await this.historyBoundary(scope) : null));
+    const audioRecoveredAt = this.now();
+    const hydrated = await this.col('messages').updateOne({
+      _id: row._id, ...scope, jid: message.jid, id: message.id, fromMe,
+      taskExcluded: { $ne: true }, payload: row.payload,
+    }, { $set: { payload: this.vault.seal({ ...payload, raw: message.raw }, row._id), audioRecoveredAt, ...(live ? { queued: false } : {}) } });
+    if (!hydrated.modifiedCount) return false;
+    if (live) {
+      await this.retryRecoveredLocalAudio(scope, { ...row, audioRecoveredAt });
+      await this.enqueueLiveBatch(scope, row.jid, 0);
+      await this.col('messages').updateOne({ _id: row._id, ...scope }, { $set: { queued: true } });
+    }
+    return true;
+  }
   async ingest(scope, message, { historical = false } = {}) {
     const config = await this.config(scope);
     if (!/^(?:[^@]+@(s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us)$/.test(String(message?.jid || '')) || !message.id || !Number.isFinite(+message.at) || message.at > new Date(+this.now() + 300000)) return { ignored: true };
@@ -206,6 +242,7 @@ class SupportService {
         { $set: { historical: false, queued: false } }
       );
       const previous = await this.col('messages').findOne({ _id, ...scope });
+      if (await this.hydrateAudioReplay(scope, previous, message, boundary)) return { id: _id, recovered: true, audioRecovered: true };
       if (previous?.queued) return { id: _id, duplicate: true };
       await this.enqueueMessage(scope, previous || doc, config.inactivityMs);
       await this.col('messages').updateOne({ _id, ...scope }, { $set: { queued: true } });
@@ -238,6 +275,7 @@ class SupportService {
       dueAt: { $cond: [processing, '$dueAt', { $cond: [pending, { $min: ['$dueAt', deadline] }, deadline] }] },
       batchReadyAt: { $cond: [processing, '$batchReadyAt', batchReadyAt] },
       nextBatchAt: { $cond: [processing, { $ifNull: ['$nextBatchAt', deadline] }, '$$REMOVE'] },
+      desktopAudioReplay: { $cond: [processing, '$desktopAudioReplay', '$$REMOVE'] },
     } }], { upsert: true });
   }
   async enqueue(scope, jid, delay = 0, dates = null) {
@@ -282,10 +320,33 @@ class SupportService {
     result.syncPending = lease?.queuedMessages ?? null;
     return result;
   }
+  async resumeDesktopAudio(scope, check) {
+    if (!this.allowPaidTranscription || !this.transcribe) return false;
+    const pendingReplay = {
+      ...scope, state: 'done', awaitingDesktopAudio: true, dates: null,
+      generatedRepairOnly: { $ne: true }, reviewMessageIds: { $exists: false },
+    };
+    const jobs = await this.col('jobs').find(pendingReplay, { projection: { jid: 1, generation: 1 } })
+      .sort({ completedAt: 1 }).limit(8).toArray();
+    for (const job of jobs) {
+      if (job._id !== scopedId(scope, 'job', job.jid, 'live') || await this.excludedChat(scope, { jid: job.jid })) continue;
+      await check();
+      const now = this.now();
+      const queued = await this.col('jobs').updateOne({ _id: job._id, generation: job.generation, ...pendingReplay }, {
+        $set: { state: 'pending', attempts: 0, dueAt: now, batchReadyAt: now, desktopAudioReplay: true },
+        $inc: { generation: 1 },
+        $unset: { awaitingDesktopAudio: '', completedAt: '', error: '', nextBatchAt: '' },
+      });
+      if (queued.modifiedCount) return true;
+    }
+    return false;
+  }
   async repairQueue(owner = {}) {
     const rows = await this.col('messages').find({ ...owner, queued: false }).limit(100).toArray();
     for (const row of rows) {
       const scope = { tenantId: row.tenantId, userId: row.userId };
+      if (row.audioRecoveredAt && !await this.excludedChat(scope, row) && this.liveEvidence(scope, row, row.historical ? await this.historyBoundary(scope) : null))
+        await this.retryRecoveredLocalAudio(scope, row);
       await this.enqueueMessage(scope, row, (await this.config(scope)).inactivityMs);
       await this.col('messages').updateOne({ _id: row._id, ...scope }, { $set: { queued: true } });
     }
@@ -391,7 +452,7 @@ class SupportService {
     };
     // Decide completion and handoff in one write, including arrivals between
     // the final lease check and this update. An expired or replaced claim cannot finish.
-    const finish = async (state, dueAt, error = null) => {
+    const finish = async (state, dueAt, error = null, awaitingDesktopAudio = false) => {
       const followup = { $ne: [{ $ifNull: ['$nextBatchAt', null] }, null] };
       await this.col('jobs').updateOne(filter, [{ $set: {
         state: { $cond: [followup, 'pending', state] },
@@ -400,13 +461,18 @@ class SupportService {
         attempts: { $cond: [followup, 0, error || state === 'done' ? '$attempts' : 0] },
         completedAt: state === 'done' ? { $cond: [followup, '$$REMOVE', this.now()] } : '$$REMOVE',
         error: error ? { $literal: error } : '$$REMOVE', nextBatchAt: '$$REMOVE',
+        ...(state === 'done' ? {
+          awaitingDesktopAudio: { $cond: [followup, '$awaitingDesktopAudio', awaitingDesktopAudio ? true : '$$REMOVE'] },
+          desktopAudioReplay: '$$REMOVE',
+        } : {}),
       } }]);
     };
     try {
-      const deferredUntil = await this.process(scope, job, check);
+      const analysis = { awaitingDesktopAudio: false };
+      const deferredUntil = await this.process(scope, job, check, analysis);
       await check();
       if (deferredUntil instanceof Date) await finish('pending', deferredUntil);
-      else await finish('done', job.dueAt);
+      else await finish('done', job.dueAt, null, analysis.awaitingDesktopAudio);
     } catch (error) {
       const code = error.code || 'processing_failed';
       await finish(job.attempts >= MAX_TASK_ATTEMPTS ? 'failed' : 'pending', new Date(+this.now() + 30000 * job.attempts), code);
@@ -434,7 +500,7 @@ class SupportService {
     await check();
     await this.process(scope, { ...job, reviewMessageIds: [...ids], batchReadyAt: this.now() }, check);
   }
-  async process(scope, job, check) {
+  async process(scope, job, check, analysis = {}) {
     const { ObjectId } = require('mongodb');
     const actor = ObjectId.isValid(scope.userId) ? await this.db.collection('users').findOne({ _id: new ObjectId(scope.userId), tenantId: scope.tenantId, isLocked: { $ne: true } }) : null;
     if (!actor || !['user', 'admin', 'superadmin'].includes(actor.role) || (actor.role !== 'superadmin' && Array.isArray(actor.allowedPages) && !actor.allowedPages.includes('support'))) fail('access_revoked', 403);
@@ -461,6 +527,7 @@ class SupportService {
           await this.transcribeMessage(scope, row, payload, { jid: job.jid, conversationId: job._id }, check);
         } catch (error) {
           // Keep the failed recording available for retry, but analyze the readable messages.
+          if (error.code === 'desktop_audio_required') analysis.awaitingDesktopAudio = true;
           const localWaitExpired = error.code === 'local_transcription_pending' && job.attempts >= MAX_TASK_ATTEMPTS;
           if (AUDIO_WITHOUT_TEXT.has(error.code) || localWaitExpired) continue;
           if (!job.dates && !job.reviewMessageIds && !job.generatedRepairOnly) {
