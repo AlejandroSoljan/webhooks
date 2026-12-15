@@ -48,9 +48,16 @@ test('bare WhatsApp row IDs require a server-verified key and reject a prior cha
   const { dom, w, calls } = await mount();
   try {
     const originalSend = w.chrome.runtime.sendMessage;
-    const keys = { BARE00000001: 'false_123@lid_BARE00000001', BARE00000002: 'true_456@lid_BARE00000002' };
-    w.chrome.runtime.sendMessage = async message => message.action === 'MESSAGE_KEYS'
-      ? { data: { keys: message.ids.map(id => [id, keys[id]]) } } : originalSend(message);
+    const keys = { BARE00000001: 'false_123@lid_BARE00000001', BARE00000002: 'true_456@lid_BARE00000002',
+      BARE00000003: 'false_789@lid_BARE00000003' };
+    w.chrome.runtime.sendMessage = async message => {
+      if (message.action === 'MESSAGE_KEYS') return { data: { keys: message.ids.map(id => [id, keys[id]]) } };
+      if (message.action === 'MESSAGES' && message.jid === '456@lid') {
+        calls.push(message);
+        return { data: { jid: message.jid, excluded: true, tasks: [], messages: [] } };
+      }
+      return originalSend(message);
+    };
     const section = w.document.querySelector('#messages');
     const row = w.document.createElement('div');
     row.dataset.id = 'BARE00000001';
@@ -68,8 +75,18 @@ test('bare WhatsApp row IDs require a server-verified key and reject a prior cha
     next.dataset.id = 'BARE00000002';
     row.replaceWith(next);
     await pause(500);
-    assert.equal(w.document.querySelectorAll('.asisto-message-control input').length, 1);
+    assert.equal(w.document.querySelectorAll('.asisto-message-control input').length, 0);
+    assert.match(w.document.querySelector('.asisto-capture-notice').textContent, /excluido/);
     assert.ok(calls.some(call => call.action === 'MESSAGES' && call.jid === '456@lid'));
+    const third = row.cloneNode(true);
+    third.dataset.id = 'BARE00000003';
+    heading.dataset.jid = '789@lid';
+    heading.querySelector('span').textContent = 'Tercer contacto';
+    next.replaceWith(third);
+    await pause(500);
+    assert.equal(w.document.querySelector('.asisto-capture-notice'), null);
+    assert.equal(w.document.querySelectorAll('.asisto-message-control input').length, 1);
+    assert.ok(calls.some(call => call.action === 'MESSAGES' && call.jid === '789@lid'));
   } finally { dom.window.close(); }
 });
 
