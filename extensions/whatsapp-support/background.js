@@ -72,12 +72,16 @@ async function authenticatedSession() {
 }
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const fromWhatsApp = sender.tab && sender.url?.startsWith('https://web.whatsapp.com/');
-  const fromPanel = sender.url === chrome.runtime.getURL('panel.html');
+  const panelUrl = chrome.runtime.getURL('panel.html');
+  const panelQuery = sender.url?.startsWith(panelUrl) ? sender.url.slice(panelUrl.length) : null;
+  const boundTab = /^\?waTab=([1-9]\d*)$/.exec(panelQuery || '')?.[1];
+  const fromPanel = panelQuery === '' || (boundTab && Number(boundTab) === message.tabId);
   if (sender.id !== chrome.runtime.id || (!fromWhatsApp && !fromPanel)) return false;
   if (message.action === 'OPEN' && fromWhatsApp) {
-    // Called immediately inside the click message to preserve Chrome's user gesture.
-    const opened = chrome.sidePanel.open({ tabId: sender.tab.id });
-    Promise.all([opened, updateChatContext(sender.tab.id, message, true)]).then(() => reply({ ok: true }), error => reply({ error: error.message || 'panel_open_failed' }));
+    const tabId = sender.tab.id;
+    updateChatContext(tabId, message, true)
+      .then(() => chrome.tabs.create({ url: panelUrl + '?waTab=' + tabId }))
+      .then(() => reply({ ok: true }), error => reply({ error: error.message || 'panel_open_failed' }));
     return true;
   }
   if (message.action === 'SET_CONTEXT' && fromWhatsApp) {
@@ -225,7 +229,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   })().then(data => reply({ data }), error => reply({ error: error.message }));
   return true;
 });
-chrome.action.onClicked.addListener(tab => { if (tab.id) { chrome.sidePanel.setOptions?.({ tabId: tab.id, path: 'panel.html', enabled: true }).catch(() => {}); chrome.sidePanel.open({ tabId: tab.id }).catch(() => {}); } });
+chrome.action.onClicked.addListener(tab => {
+  if (tab.id && tab.url?.startsWith('https://web.whatsapp.com/'))
+    chrome.tabs.create({ url: chrome.runtime.getURL('panel.html') + '?waTab=' + tab.id }).catch(() => {});
+});
 chrome.runtime.onInstalled?.addListener(async () => {
   const pages = await chrome.tabs.query({url:'https://asistobot.com.ar/admin/support*'});
   await Promise.allSettled(pages.filter(tab => tab.id).map(async tab => {

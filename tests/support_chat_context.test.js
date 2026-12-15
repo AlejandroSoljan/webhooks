@@ -5,7 +5,7 @@ const { runInNewContext } = require('node:vm');
 const { JSDOM } = require('jsdom');
 
 test('background checks the live chat before reading or mutating a task', async () => {
-  const data = new Map(), requests = [], listeners = [];
+  const data = new Map(), requests = [], listeners = [], openedTabs = [];
   const extensionId = 'a'.repeat(32), owner = 'ALSO:active', tabId = 5;
   const ownJid = '5491111111111@s.whatsapp.net';
   const old = { owner, jid: '123@lid', contextEpoch: 100 };
@@ -17,7 +17,7 @@ test('background checks the live chat before reading or mutating a task', async 
       getURL: path => 'chrome-extension://' + extensionId + '/' + path,
       onMessage: { addListener: listener => listeners.push(listener) },
     },
-    tabs: { async sendMessage(id, query) {
+    tabs: { async create(tab) { openedTabs.push(tab.url); }, async sendMessage(id, query) {
       return { ownJid, active: id === tabId && query.action === 'VERIFY_CHAT_CONTEXT' &&
         ['owner','jid','contextEpoch'].every(key => query[key] === rendered[key]) };
     } },
@@ -45,10 +45,17 @@ test('background checks the live chat before reading or mutating a task', async 
   assert.equal(requests.some(({ url }) => url.includes('/drafts/')), false);
 
   await send({ action: 'SET_CONTEXT', name: 'Segundo', ...next }, whatsapp);
+  const staleOpen = await send({ action: 'OPEN', ...old }, whatsapp);
+  assert.equal(staleOpen.error, 'chat_context_changed');
+  assert.deepEqual(openedTabs, []);
+  assert.equal((await send({ action: 'OPEN', name:'Segundo', ...next }, whatsapp)).ok, true);
+  assert.deepEqual(openedTabs, [chrome.runtime.getURL('panel.html') + '?waTab=5']);
+  const standalone = { ...panel, url: openedTabs[0] };
+  await send({ action: 'DETAIL', id: 'task-new', ...next, tabId }, standalone);
+  assert.equal(listeners[0]({ action:'DETAIL', id:'task-new', ...next, tabId:9 }, standalone, () => {}), false);
   const delayed = await send({ action: 'SET_CONTEXT', name: 'Primero', ...old }, whatsapp);
   assert.equal(delayed.error, 'chat_context_changed');
   assert.equal(data.get('selection-' + tabId).jid, next.jid);
-  await send({ action: 'DETAIL', id: 'task-new', ...next, tabId }, panel);
   await send({ action: 'SAVE', id: 'task-new', revision: 1, ...next, tabId }, panel);
   const [detail, save] = requests.filter(({ url }) => url.includes('/drafts/'));
   assert.match(detail.url, /task-new\?jid=456%40lid$/);
@@ -127,7 +134,7 @@ test('WhatsApp MAIN-world bridge reports only a live self phone and rejects conf
 
 test('panel waits for an exact chat even when its display name matches a known contact', async () => {
   const load = file => readFileSync(require.resolve('../extensions/whatsapp-support/' + file), 'utf8');
-  const { window } = new JSDOM(load('panel.html'), { url: 'https://panel.example/', runScripts: 'outside-only' });
+  const { window } = new JSDOM(load('panel.html'), { url: 'https://panel.example/?waTab=5', runScripts: 'outside-only' });
   const owner = 'ALSO:active', tabId = 5, calls = [];
   const index = { owner, chats: [{ jid:'123@lid', name:'Nombre repetido', count:3 }], knownChats: [{ jid:'123@lid', name:'Nombre repetido', count:3 }] };
   let stored = { owner, jid:'', name:'Nombre repetido', contextEpoch:1 }, onChanged;
@@ -136,7 +143,7 @@ test('panel waits for an exact chat even when its display name matches a known c
       calls.push(request);
       return { data: request.action === 'PANEL_INDEX' ? { session:{tenantId:'ALSO',userId:'active',username:'Operador'}, index } : [] };
     } },
-    tabs: { query: async () => [{ id:tabId }] },
+    tabs: { query: async () => [{ id:90 }] },
     storage: {
       session: { get: async key => ({ [key]:stored }) },
       onChanged: { addListener: listener => { onChanged = listener; } },
@@ -145,6 +152,7 @@ test('panel waits for an exact chat even when its display name matches a known c
   try {
     window.eval(load('matcher.js')); window.eval(load('panel.js'));
     await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(calls.find(call => call.action === 'PANEL_INDEX').tabId, tabId);
     assert.equal(calls.some(call => call.action === 'DRAFTS'), false);
     assert.equal(window.document.getElementById('editor').hidden, true);
 

@@ -1,8 +1,8 @@
 {
   "proyecto": "Asisto Webhooks",
-  "version": "5.00.367",
+  "version": "5.00.368",
   "fecha": "2026-12-15",
-  "rama": "codex/asisto-chat-identity-rebuild",
+  "rama": "codex/asisto-tablero-tareas-edge",
   "politica": "Los archivos de codigo y documentacion llevan cabecera. JSON, binarios e imagenes se registran aqui para preservar su formato.",
   "date": "2026-12-15"
 }

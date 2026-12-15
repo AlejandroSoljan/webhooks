@@ -11,6 +11,8 @@ Si WhatsApp Web muestra solo el ID corto en el DOM, `/api/support/extension/mess
 
 La resolución usa el número telefónico cuando dos direcciones del mismo mensaje tienen un vínculo recíproco verificado por Baileys. Si un chat está excluido, la extensión puede identificarlo y mostrar la exclusión. Los endpoints de tareas y mensajes conservan el filtro de exclusión.
 
+El indicador de tareas y el botón de la extensión abren el editor en una pestaña vinculada a la pestaña de WhatsApp de origen. El editor comprueba el chat de origen antes de leer o guardar una tarea. El panel lateral instalado en versiones anteriores sigue disponible mientras se actualiza la extensión.
+
 Una captura o selección usa la clave de WhatsApp de cada mensaje. Asisto comprueba el JID, el ID y la dirección contra esa clave. Los nombres, el parecido del texto y la cercanía entre horas sirven para presentar contexto. La pertenencia a una conversación se establece por su clave. Un número y un LID se consultan juntos únicamente con un vínculo recíproco del agente Baileys y sin otro vínculo en conflicto.
 
 El análisis, el panel y los envíos verifican la procedencia de los mensajes de cada borrador. Un borrador con evidencia ambigua queda retenido para revisión. Para repararlo se pide el mensaje original al agente y se comprueba su conversación antes de recuperar el trabajo. Las decisiones de guardado y desestimación se conservan en el registro original.

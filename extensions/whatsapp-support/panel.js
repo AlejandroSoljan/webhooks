@@ -2,6 +2,12 @@
 const $ = id => document.getElementById(id);
 document.querySelector('.brand img').title = 'Asisto · Extensión ' + (chrome.runtime.getManifest?.().version || '1.0.65');
 let owner = '', session, current, metadata, connection, tabId, busy = false, selectionGeneration = 0, refreshGeneration = 0, companyTimer, companyGeneration = 0;
+const requestedTab = Number(new URLSearchParams(location.search).get('waTab'));
+async function whatsappTabId() {
+  if (Number.isSafeInteger(requestedTab) && requestedTab > 0) return requestedTab;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab?.id;
+}
 let chatContext = null;
 const chatActions = new Set(['DRAFTS','DETAIL','RESOLVE_FOLLOWUP','SAVE','RECONCILE','QUEUE','MANUAL_HUBSPOT',
   'DISMISS','DISCARD_CHANGES','MAIL_HISTORY','MAIL_SEND','PUBLISH']);
@@ -652,7 +658,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     chatContext = null; ++selectionGeneration;
     $('editor').hidden = true; $('hubspot').hidden = true; $('tasks').replaceChildren();
   }
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); tabId = tab?.id;
+  tabId = await whatsappTabId();
   if (!changes['selection-' + tabId]) {
     const update = changes['task-update-' + tabId]?.newValue;
     if (!update?.jid || update.jid !== chatContext?.jid || update.owner !== chatContext.owner || update.contextEpoch !== chatContext.contextEpoch) return;
@@ -727,7 +733,7 @@ $('mailConfirm').onclick=async()=>{
   catch(e){if(generation===mailGeneration)$('mailState').textContent=errors[e.message] || 'No se confirmó el envío. Revisá el historial y tu casilla antes de reenviar. Reintentar el mismo correo no duplica el intento.';}
   finally{mailPending=false;$('mailEdit').disabled=false;$('mailClose').disabled=false;if(generation===mailGeneration)$('mailNewAttempt').hidden=false;}
 };
-(async () => { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); tabId = tab?.id; await run(refresh); })();
+(async () => { tabId = await whatsappTabId(); await run(refresh); })();
 
 let whatsappTimer, whatsappExpiry, whatsappGeneration = 0, whatsappBusy = false;
 function stopWhatsappStatus() {
