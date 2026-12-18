@@ -2,7 +2,8 @@
 
 El servidor consulta `main` de GitHub cada dos minutos. Si hay un commit nuevo,
 crea un release sin `configuracion.json` ni `.env`, instala dependencias con
-`npm ci`, ejecuta `npm test`, cambia el enlace `current` y reinicia
+`npm ci` y el paquete local aislado de OCR de pruebas con
+`npm ci --prefix desktop/support/ocr`, ejecuta `npm test`, cambia el enlace `current` y reinicia
 `asisto-production`. Si `/healthz` no responde, vuelve al release anterior.
 Un commit que falla queda marcado para evitar reintentos infinitos; un commit
 posterior se intenta normalmente. Los releases anteriores no se borran.

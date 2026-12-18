@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+# Asisto | Version: 5.00.384 | Fecha: 2026-12-18
 set -euo pipefail
 
 # Poll GitHub from the Lightsail host. No inbound webhook or GitHub SSH key is needed.
@@ -113,6 +113,7 @@ install -d -o asisto -g asisto -m 0750 /var/lib/asisto/npm-cache
 install -d -o asisto -g asisto -m 0750 /var/lib/asisto/mongodb-binaries
 cd "$candidate"
 if ! runuser -u asisto -- npm --cache /var/lib/asisto/npm-cache --prefix "$candidate" ci --no-audit --no-fund \
+  || ! runuser -u asisto -- npm --cache /var/lib/asisto/npm-cache --prefix "$candidate/desktop/support/ocr" ci --no-audit --no-fund \
   || ! runuser -u asisto -- env TZ=America/Argentina/Buenos_Aires MONGOMS_DOWNLOAD_DIR=/var/lib/asisto/mongodb-binaries npm --cache /var/lib/asisto/npm-cache --prefix "$candidate" test; then
   printf '%s\n' "$sha" > "$failed_sha_file"
   echo "Build or tests failed; production unchanged" >&2
