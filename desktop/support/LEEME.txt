@@ -1,4 +1,4 @@
-Asisto | Version: 5.00.382 | Fecha: 2026-12-18
+Asisto | Version: 5.00.384 | Fecha: 2026-12-18
 
 ACTUALIZAR O INSTALAR DESDE CERO
 1. Extrae el ZIP completo y ejecuta Instalar.cmd con el mismo usuario de
@@ -18,7 +18,7 @@ ACTUALIZAR O INSTALAR DESDE CERO
    Si falla el agente, la ventana informa el error y la ruta del registro.
 
 VERSIONES INCLUIDAS
-Agente Windows 5.00.382; extension 1.0.102; Baileys 7.2.3.
+Agente Windows 5.00.384; extension 1.0.103; Baileys 7.2.3.
 
 IMAGENES DE WHATSAPP
 El agente hace OCR en español localmente para fotos de hasta 8 MB. Solo envia

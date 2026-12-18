@@ -418,7 +418,7 @@ test('audio overview distinguishes missing media, active transcription and saved
   assert.equal(await status(),'transcribed');
 });
 
-test('messages exposes only requested local transcripts for the exact chat and verified message',async()=>{
+test('messages exposes only requested saved transcripts for the exact chat and verified message',async()=>{
  const jid='123@lid',other='456@lid';
  const {id:localId}=await service.ingest(scope,{id:'LOCALTRANSCRIPT01',jid,fromMe:false,at:new Date(),text:'',audio:{seconds:8}});
  const {id:apiId}=await service.ingest(scope,{id:'APITRANSCRIPT0001',jid,fromMe:false,at:new Date(),text:'',audio:{seconds:9}});
@@ -431,7 +431,7 @@ test('messages exposes only requested local transcripts for the exact chat and v
  const local=result.data.messages.find(row=>row.waId==='LOCALTRANSCRIPT01');
  const api=result.data.messages.find(row=>row.waId==='APITRANSCRIPT0001');
  assert.equal(local.localTranscript,'Pedir dos kilos de pulpa');
- assert.equal(api.localTranscript,undefined);
+ assert.equal(api.localTranscript,'Texto del proveedor API');
  assert.equal(result.data.messages.some(row=>row.waId==='OTHERTRANSCRIPT01'),false);
 });
 

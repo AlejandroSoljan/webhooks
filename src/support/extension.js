@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.382 | Fecha: 2026-12-18
+// Asisto | Version: 5.00.384 | Fecha: 2026-12-18
 const express = require('express');
 const crypto = require('node:crypto');
 const { ObjectId } = require('mongodb');
@@ -239,7 +239,10 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
       const fromMe = !!row.fromMe;
       const transcriptKey = fromMe + '_' + row.id;
       const payload = transcriptIds.has(transcriptKey) && row.audio && !row.taskExcluded ? payloadOfAudio(row) : null;
-      const localTranscript = payload?.transcribed === true && payload.transcriptionProvider === 'local' &&
+      // Task analysis may have already persisted this transcript through the
+      // task worker without a provider label. Reuse the message's saved text;
+      // the exact chat and message ID were explicitly requested above.
+      const localTranscript = payload?.transcribed === true &&
         typeof payload.text === 'string' ? payload.text.trim().slice(0, 12000) : '';
       return { jid: row.jid, waId: row.id, at: row.at, fromMe, audio: !!row.audio, seconds: row.audio?.seconds || 0, queued: !!row.queued, analysis, audioStatus: statusOfAudio(row), ...(localTranscript ? { localTranscript } : {}), assignments: assigned };
     });

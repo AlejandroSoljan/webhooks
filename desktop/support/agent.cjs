@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.382 | Fecha: 2026-12-18
+// Asisto | Version: 5.00.384 | Fecha: 2026-12-18
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');

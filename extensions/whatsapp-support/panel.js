@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.382 | Fecha: 2026-12-18
+// Asisto | Version: 5.00.384 | Fecha: 2026-12-18
 const $ = id => document.getElementById(id);
 const extensionVersion = chrome.runtime.getManifest?.().version || document.querySelector('.brand img')?.title.match(/Extensión (\d+\.\d+\.\d+)/)?.[1] || 'desconocida';
 document.querySelector('.brand img').title = 'Asisto · Extensión ' + extensionVersion;
@@ -858,6 +858,12 @@ const transcriptionErrors = {
  local_transcription_pending: 'Audio pendiente de transcripción local. Revisá el modelo en Configuración.',
  local_transcription_empty: 'No se reconoció voz. El audio quedó pendiente; no se envió a la API.',
  local_transcription_failed: 'Falló la transcripción local. Podés reintentar; no se usó la API.',
+ local_transcription_queue_failed: 'No se pudo consultar la cola local de transcripciones.',
+ local_audio_message_invalid: 'WhatsApp devolvió un mensaje de audio inválido.',
+ local_audio_download_failed: 'Baileys no pudo descargar el audio desde WhatsApp. El audio sigue pendiente y no se usó la API.',
+ local_audio_storage_failed: 'No se pudo guardar temporalmente el audio en esta PC. Revisá el espacio y los permisos.',
+ local_transcription_invalid_output: 'El motor local no devolvió una transcripción válida.',
+ local_transcription_save_failed: 'No se pudo guardar la transcripción en Asisto. El audio sigue pendiente.',
  model_download_failed: 'No se pudo descargar. Revisá la conexión y volvé a intentar.',
  model_checksum_failed: 'La descarga no pasó la verificación. Volvé a descargarla.',
  local_runtime_unavailable: 'No pudo iniciarse el motor local. Volvé a descargarlo.',

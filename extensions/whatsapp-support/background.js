@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.382 | Fecha: 2026-12-18
+// Asisto | Version: 5.00.384 | Fecha: 2026-12-18
 const BASE = 'https://asistobot.com.ar/api/support/extension';
 const LOCAL = 'http://127.0.0.1:17658/extension-session';
 const selectedContexts = new Map();

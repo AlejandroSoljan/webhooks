@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.384 | Fecha: 2026-12-18
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { Readable, Transform } = require('node:stream');
@@ -12,6 +12,23 @@ function child(command, args, options = {}) {
     p.on('error', error => { clearTimeout(timeout); reject(Error('local_runtime_unavailable')); });
     p.on('exit', code => { clearTimeout(timeout); code === 0 ? resolve(stdout) : reject(Error('local_transcription_failed')); });
   });
+}
+function failureCode(stage, error) {
+  const code = typeof error?.message === 'string' ? error.message : '';
+  if (/^local_[a-z0-9_]+$/.test(code)) return code;
+  const status = Number(error?.status ?? error?.statusCode ?? error?.output?.statusCode ?? error?.cause?.status);
+  if (Number.isInteger(status) && status >= 100 && status <= 599) return `local_transcription_${stage}_http_${status}`;
+  const networkCode = typeof error?.code === 'string' && /^[A-Z0-9_-]{2,24}$/.test(error.code) ? error.code.toLowerCase() : '';
+  if (networkCode) return `local_transcription_${stage}_${networkCode}`;
+  return ({
+    queue: 'local_transcription_queue_failed',
+    decode: 'local_audio_message_invalid',
+    download: 'local_audio_download_failed',
+    store: 'local_audio_storage_failed',
+    model: 'local_transcription_failed',
+    parse: 'local_transcription_invalid_output',
+    save: 'local_transcription_save_failed',
+  })[stage] || 'local_transcription_failed';
 }
 function createLocalTranscriber(profile, { manifest = require('./transcription-assets.json'), fetchImpl = fetch } = {}) {
   const root = path.join(profile, 'transcription'), model = path.join(root, 'model'), runtime = path.join(root, 'runtime');
@@ -67,22 +84,28 @@ function createLocalTranscriber(profile, { manifest = require('./transcription-a
   async function tick(baileys, socket) {
     if (busy || !remote || !ready() || Date.now() - lastPoll < 5000) return;
     busy = true; lastPoll = Date.now();
-    let job, audioFile;
+    let job, audioFile, stage = 'queue';
     try {
       ({ job } = await remote('transcription/next')); if (!job) return;
       if (!job.raw || job.audio?.seconds > 1800 || job.audio?.bytes > 32 * 1024 * 1024) throw Error('local_audio_unavailable_or_too_large');
+      stage = 'decode';
       const raw = JSON.parse(job.raw, baileys.BufferJSON.reviver);
+      stage = 'download';
       const buffer = await baileys.downloadMediaMessage(raw, 'buffer', { options: { signal: AbortSignal.timeout(60000) } }, { reuploadRequest: socket?.updateMediaMessage });
       if (buffer.length > 32 * 1024 * 1024) throw Error('local_audio_too_large');
+      stage = 'store';
       audioFile = path.join(root, 'audio-' + crypto.randomUUID() + '.ogg'); fs.writeFileSync(audioFile, buffer);
+      stage = 'model';
       const output = await child(path.join(runtime, 'python.exe'), [path.join(__dirname, 'transcribe.py'), model, audioFile], { env: { ...process.env, HF_HUB_OFFLINE: '1', HF_HUB_DISABLE_TELEMETRY: '1' } });
+      stage = 'parse';
       const result = JSON.parse(output.trim()); if (!result.text?.trim()) throw Error('local_transcription_empty');
+      stage = 'save';
       await remote('transcription/complete', { id: job.id, claim: job.claim, text: result.text }); state.error = null;
     } catch (error) {
-      state.error = /^local_/.test(error.message) ? error.message : 'local_audio_or_connection_failed';
+      state.error = failureCode(stage, error);
       if (job) try { await remote('transcription/complete', { id: job.id, claim: job.claim, error: state.error }); } catch {}
     } finally { if (audioFile) fs.rmSync(audioFile, { force: true }); busy = false; }
   }
   return { handle, tick, setRemote: fn => { remote = fn; } };
 }
-module.exports = { createLocalTranscriber, child };
+module.exports = { createLocalTranscriber, child, failureCode };

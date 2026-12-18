@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.382 | Fecha: 2026-12-18
+// Asisto | Version: 5.00.384 | Fecha: 2026-12-18
 const http = require('node:http');
 const ORIGIN = 'https://asistobot.com.ar';
 const EXTENSION_ORIGIN = 'chrome-extension://mhdkipfdcoobcghfoklghmpfgkcbbaop';

@@ -1,13 +1,17 @@
-<!-- Asisto | Version: 5.00.382 | Fecha: 2026-12-18 -->
+<!-- Asisto | Version: 5.00.384 | Fecha: 2026-12-18 -->
 # Tickets desde WhatsApp: agente personal en cada PC
 
-## Transcripción local en el mensaje de audio (5.00.382 / extensión 1.0.102)
+## Transcripción local en el mensaje de audio (5.00.384 / extensión 1.0.103)
 
-Al terminar una transcripción local, la respuesta `GET /api/support/extension/messages` incluye `localTranscript` sólo para IDs visibles que pidió la extensión, hasta 120 por consulta. La clave combina la dirección y el ID de WhatsApp; el backend la contrasta con los mensajes verificados del JID solicitado y sólo entrega texto cifrado originalmente con proveedor `local`. No devuelve texto de transcripciones de API, de otros chats ni de mensajes excluidos. El contenido se limita a 12.000 caracteres por audio.
+La respuesta `GET /api/support/extension/messages` incluye `localTranscript` sólo para IDs visibles de audio que pidió la extensión, hasta 120 por consulta. La clave combina la dirección y el ID de WhatsApp; el backend la contrasta con los mensajes verificados del JID solicitado y reutiliza el texto cifrado que ya se guardó al procesar la tarea, sin exigir una etiqueta de proveedor. No devuelve texto de otros chats ni de chats excluidos. El contenido se limita a 12.000 caracteres por audio.
 
 La extensión agrega ese texto debajo del reproductor, dentro de la burbuja del mismo mensaje. No muestra la leyenda “transcripción procesada en esta PC”, no altera el mensaje de WhatsApp y no cambia la tarea, su estado ni su asignación. Al cambiar de conversación se limpian los textos que no pertenecen al chat activo.
 
-## Versiones visibles y estado de línea (5.00.382 / extensión 1.0.102)
+## Diagnóstico de la cola local de audio (5.00.384 / extensión 1.0.103)
+
+El agente ya no reemplaza todo error de transcripción por `local_audio_or_connection_failed`. Informa la etapa que falló y, si Baileys o el servidor proveen uno, un estado HTTP o código de red sin registrar mensajes, audio, URL privada ni credenciales. La cola fallida permanece guardada; se puede reintentar desde Configuración después de corregir la causa.
+
+## Versiones visibles y estado de línea (5.00.384 / extensión 1.0.103)
 
 El pie del panel informa la versión real de la extensión cargada y la del `agent.cjs` que responde desde esta PC. La extensión consulta `GET http://127.0.0.1:17658/runtime-info` cada 30 segundos sólo mientras está visible. La ruta local acepta únicamente el origen de la extensión, exige el agente aprobado y devuelve únicamente el nombre fijo del script y la versión embebida en el código que está ejecutándose. La solicitud incluye el ID de extensión para CORS local de Edge. Si el agente anterior no reconoce la consulta o no responde, el pie lo señala en vez de asumir la versión instalada.
 

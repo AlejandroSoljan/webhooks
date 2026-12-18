@@ -1,10 +1,14 @@
 # Manual técnico de Asisto
 
-## Texto de transcripción local en WhatsApp (backend 5.00.382 / agente 5.00.382 / extensión 1.0.102)
+## Texto de transcripción local en WhatsApp (backend 5.00.384 / agente 5.00.384 / extensión 1.0.103)
 
-Al finalizar el motor local, `/api/support/extension/messages` puede incluir `localTranscript` para los IDs de audio visibles que la extensión solicita, hasta 120 por consulta y 12.000 caracteres por audio. Sólo se descifra para el usuario y JID autorizados, con evidencia verificada, y cuando el proveedor guardado es `local`; las transcripciones de API, chats excluidos y otros chats no se muestran. La extensión coloca el texto debajo del reproductor dentro de la burbuja del audio, sin la leyenda de procesamiento local y sin modificar la evidencia, las tareas o su estado. No requiere migración.
+`/api/support/extension/messages` puede incluir `localTranscript` para los IDs de audio visibles que la extensión solicita, hasta 120 por consulta y 12.000 caracteres por audio. Reutiliza el texto ya guardado con el audio, aunque la tarea lo haya transcrito antes y no haya quedado la etiqueta del proveedor. Sólo se descifra para el usuario y JID autorizados y mensajes de audio verificados pedidos por la extensión; los chats excluidos y otros chats no se muestran. La extensión coloca el texto debajo del reproductor dentro de la burbuja del audio, sin la leyenda de procesamiento local y sin modificar la evidencia, las tareas o su estado. No requiere migración.
 
-## Versiones visibles y estado de línea (agente 5.00.382 / extensión 1.0.102)
+## Diagnóstico de transcripción local (agente 5.00.384 / extensión 1.0.103)
+
+El agente informa códigos acotados por etapa (`queue`, `decode`, `download`, `store`, `model`, `parse` o `save`) y, cuando existe, un estado HTTP o código de red seguro. Nunca registra texto de conversaciones, audio, URL privadas ni claves. Esto permite diferenciar la cola del servidor, la descarga cifrada de Baileys, el motor local y el guardado del resultado. Los intentos fallidos siguen en la cola local hasta un reintento explícito.
+
+## Versiones visibles y estado de línea (agente 5.00.384 / extensión 1.0.103)
 
 El pie del panel lateral muestra la versión declarada por el manifiesto cargado y consulta al agente local qué script está respondiendo ahora. `GET http://127.0.0.1:17658/runtime-info` sólo acepta el origen fijo de la extensión, requiere una cuenta local autorizada y responde `{script, version}` sin datos de cuenta ni tokens. El agente toma la versión de la cabecera de su propio `agent.cjs` en ejecución; un agente anterior sin esta ruta o sin conexión aparece como no disponible/actualización requerida. La consulta repite cada 30 segundos mientras el panel está visible e incluye el ID de la extensión para la compatibilidad CORS de Edge.
 

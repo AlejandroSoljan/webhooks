@@ -1,4 +1,4 @@
-# Asisto | Version: 5.00.380 | Fecha: 2026-12-16
+# Asisto | Version: 5.00.384 | Fecha: 2026-12-18
 # Actualiza agente, dependencias y extension sin reemplazar el perfil de WhatsApp.
 $ErrorActionPreference = 'Stop'
 $agentRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'AsistoSupport'))
