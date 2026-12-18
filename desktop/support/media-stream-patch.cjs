@@ -1,9 +1,10 @@
-// Asisto | Version: 5.00.305 | Fecha: 2026-10-22
-// Baileys rc14 uses pipe(), which does not forward source download errors.
+// Asisto | Version: 5.00.380 | Fecha: 2026-12-16
+// Older Baileys used pipe(), which does not forward source download errors. New releases already use pipeline().
 const fs = require('node:fs');
 const path = require('node:path');
 function patchSource(source) {
   if (source.includes('// Asisto: propagate download errors to the consumer')) return source;
+  if (source.includes('pipeline(fetched, output,') && source.includes('return output;')) return source;
   const target = 'return fetched.pipe(output, { end: true });';
   if (!source.includes(target) || !source.includes("import { Readable, Transform } from 'stream';")) throw new Error('Unsupported Baileys media stream implementation');
   return source.replace("import { Readable, Transform } from 'stream';", "import { Readable, Transform, pipeline } from 'stream';")

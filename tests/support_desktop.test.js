@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.070 | Fecha: 2026-09-08
+// Asisto | Version: 5.00.380 | Fecha: 2026-12-16
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -92,8 +92,10 @@ test('a previously approved desktop automatically starts Baileys, sends QR/messa
             ev.emit('connection.update', { qr: 'fixture-qr' });
             ev.emit('contacts.upsert', [{ id: '123@s.whatsapp.net', lid: '123@lid', name: 'Nombre de agenda' }]);
             ev.emit('contacts.update', [{ id: '123@s.whatsapp.net', notify: 'Nombre del perfil' }]);
+            ev.emit('connection.update', { connection: 'open' });
             const messages = Array.from({ length: 60 }, (_, i) => ({ key: { id: 'fixture-message-' + i, remoteJid: '123@s.whatsapp.net', fromMe: i === 0 }, pushName: i === 0 ? 'Nombre propio' : 'Nombre del perfil', messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: 'Manager no imprime' } }));
             messages[1].message = { imageMessage: { caption: 'Revisar el error de la imagen' } };
+            messages[2].message = { imageMessage: { mimetype:'image/jpeg', fileLength:1024, directPath:'/synthetic-image', mediaKey:'synthetic-media-key' } };
             messages.splice(25, 0, { ...messages[25], key: { ...messages[25].key, id: 'invalid-date' }, messageTimestamp: undefined });
             ev.emit('messages.upsert', { messages });
           });
@@ -106,6 +108,7 @@ test('a previously approved desktop automatically starts Baileys, sends QR/messa
         const uploadFailed = route === 'messages' && calls.filter(call => call.route === 'messages').length === 1;
         return { ok: !revoked && !uploadFailed, status: revoked ? 401 : uploadFailed ? 503 : 200, json: async () => route === 'heartbeat' ? { desired: 'connected', validated: true } : { ok: true } };
       },
+      recognizeImage: async image => image.directPath === '/synthetic-image' ? 'Revisar stock del pedido 31' : '',
     });
     assert.equal(connections, 1); assert.equal(ends, 1);
     assert.ok(calls.some(call => call.route === 'session' && call.body.qr === 'fixture-qr'));
@@ -113,6 +116,10 @@ test('a previously approved desktop automatically starts Baileys, sends QR/messa
     assert.ok(calls.some(call => call.route === 'contacts' && call.body.contacts.some(contact => contact.jid === '123@lid' && contact.name === 'Nombre de agenda')));
     const uploads = calls.filter(call => call.route === 'messages');
     assert.ok(uploads.some(call => call.body.messages.some(message => message.id === 'fixture-message-1' && message.text === 'Revisar el error de la imagen')));
+    const imageOnly = uploads.flatMap(call => call.body.messages).find(message => message.id === 'fixture-message-2');
+    assert.equal(imageOnly.text, '[Texto detectado localmente en la imagen]\nRevisar stock del pedido 31');
+    assert.deepEqual(imageOnly.image, { mimetype:'image/jpeg', bytes:1024, hasCaption:false });
+    assert.equal(imageOnly.raw, null, 'The encrypted WhatsApp image key is never forwarded with the message.');
     assert.ok(uploads.every(call => call.body.messages.every(message => message.name === 'Nombre de agenda')));
     assert.equal(uploads.slice(1).reduce((n, call) => n + call.body.messages.length, 0), 60);
     assert.ok(uploads.every(call => call.body.messages.every(message => message.id !== 'invalid-date')));
@@ -121,6 +128,75 @@ test('a previously approved desktop automatically starts Baileys, sends QR/messa
     assert.deepEqual(data.get('outbox-index'), []);
     assert.equal(JSON.parse(fs.readFileSync(path.join(profile, 'status.json'))).state, 'access_revoked');
   } finally {
+    process.exitCode = previousExitCode;
+    for (const [signal, old] of listeners) for (const listener of process.listeners(signal)) if (!old.has(listener)) process.removeListener(signal, listener);
+    assert.equal(path.dirname(path.resolve(profile)), path.resolve(os.tmpdir()));
+    assert.ok(path.basename(profile).startsWith('asisto-agent-test-'));
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test('live WhatsApp upserts bypass a slow contact snapshot and retain each conversation JID', async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'asisto-agent-test-'));
+  const data = new Map([['account', { approved: true, token: 'fixture-device-token' }], ['auth:app-state-sync-key:stored-key', JSON.stringify({ keyData: 'fixture' })]]), uploads = [];
+  let events, authKey, snapshotStartedResolve, snapshotFinishedResolve, releaseSnapshot, uploadAt = 0, snapshotFinishedAt = 0;
+  const snapshotStarted = new Promise(resolve => { snapshotStartedResolve = resolve; });
+  const snapshotFinished = new Promise(resolve => { snapshotFinishedResolve = resolve; });
+  const snapshotGate = new Promise(resolve => { releaseSnapshot = resolve; });
+  let heartbeats = 0;
+  const previousExitCode = process.exitCode;
+  const listeners = new Map(['SIGINT', 'SIGTERM'].map(signal => [signal, new Set(process.listeners(signal))]));
+  const at = Math.floor(Date.now() / 1000);
+  try {
+    await run({
+      profile,
+      store: { read: key => data.get(key), write: (key, value) => data.set(key, value) },
+      sleep: async () => new Promise(resolve => setTimeout(resolve, 5)),
+      loadBaileys: async () => ({
+        initAuthCreds: () => ({}), BufferJSON: {}, normalizeMessageContent: value => value,
+        extractSyncdPatches: async () => ({ critical_unblock_low: { snapshot: {} } }),
+        decodeSyncdSnapshot: async () => { snapshotFinishedAt = Date.now(); snapshotFinishedResolve(); return { mutationMap: {} }; },
+        proto: { Message: { AppStateSyncKeyData: { create: value => ({ ...value, hydrated: true }) } } },
+        default({ auth }) {
+          void auth.keys.get('app-state-sync-key', ['stored-key']).then(value => { authKey = value['stored-key']; });
+          events = new EventEmitter();
+          const active = {
+            ev: events, user: { id: '5491000000000@s.whatsapp.net' }, end() {},
+            async query() { snapshotStartedResolve(); await snapshotGate; return {}; },
+          };
+          setImmediate(async () => {
+            events.emit('connection.update', { connection: 'open' });
+            await snapshotStarted;
+            events.emit('messages.upsert', { type: 'notify', messages: [
+              { key: { id: 'mion-inbound', remoteJid: '5491111111111@s.whatsapp.net', fromMe: false }, messageTimestamp: at, message: { conversation: 'Revisar pedido' } },
+              { key: { id: 'otro-chat-inbound', remoteJid: '5492222222222@s.whatsapp.net', fromMe: false }, messageTimestamp: at, message: { conversation: 'Confirmar entrega' } },
+            ] });
+          });
+          return active;
+        },
+      }),
+      fetchImpl: async (url, options) => {
+        const route = url.split('/').at(-1);
+        if (route === 'messages') { uploads.push(...JSON.parse(options.body).messages); uploadAt = Date.now(); }
+        const revoked = route === 'heartbeat' && (++heartbeats > 100 || uploads.length > 0);
+        return { ok: !revoked, status: revoked ? 401 : 200, json: async () => route === 'heartbeat' ? { desired: 'connected', validated: true } : { ok: true } };
+      },
+    });
+    assert.deepEqual(uploads.map(row => [row.id, row.jid]), [
+      ['mion-inbound', '5491111111111@s.whatsapp.net'],
+      ['otro-chat-inbound', '5492222222222@s.whatsapp.net'],
+    ]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(authKey, { keyData: 'fixture', hydrated: true }, 'Baileys 7.2 uses proto create() for stored app-state keys.');
+    assert.ok(uploadAt > 0 && snapshotFinishedAt === 0, 'The live messages must upload while contact restoration is still pending.');
+    const agentStatus = JSON.parse(fs.readFileSync(path.join(profile, 'status.json')));
+    assert.equal(agentStatus.inbound.messagesObserved, 2);
+    assert.equal(agentStatus.inbound.lastUpsertType, 'notify');
+    releaseSnapshot();
+    await snapshotFinished;
+    assert.ok(uploadAt < snapshotFinishedAt, 'The upload must precede contact snapshot completion.');
+  } finally {
+    releaseSnapshot();
     process.exitCode = previousExitCode;
     for (const [signal, old] of listeners) for (const listener of process.listeners(signal)) if (!old.has(listener)) process.removeListener(signal, listener);
     assert.equal(path.dirname(path.resolve(profile)), path.resolve(os.tmpdir()));
@@ -205,7 +281,7 @@ test('a message replay received after upload is sent again for identity recovery
         initAuthCreds: () => ({}), BufferJSON: {}, normalizeMessageContent: value => value,
         default() {
           events = new EventEmitter();
-          setImmediate(() => events.emit('messages.upsert', { messages: [message] }));
+          setImmediate(() => { events.emit('connection.update', { connection: 'open' }); events.emit('messages.upsert', { messages: [message] }); });
           return { ev: events, end() {} };
         },
       }),
@@ -213,7 +289,7 @@ test('a message replay received after upload is sent again for identity recovery
         const route = url.split('/').at(-1);
         if (route === 'messages') uploads.push(...JSON.parse(options.body).messages);
         const revoked = route === 'heartbeat' && (++heartbeats > 30 || uploads.length >= 2);
-        return { ok: !revoked, status: revoked ? 401 : 200, json: async () => ({ desired: 'connected', validated: true }) };
+        return { ok: !revoked, status: revoked ? 401 : 200, json: async () => route === 'session' ? { ok: true } : { desired: 'connected', validated: true } };
       },
     });
     assert.equal(replayed, true);

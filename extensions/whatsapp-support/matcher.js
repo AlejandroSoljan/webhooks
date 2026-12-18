@@ -1,7 +1,7 @@
-// Asisto | Version: 5.00.369 | Fecha: 2026-12-15
+// Asisto | Version: 5.00.378 | Fecha: 2026-12-16
 (function(root) {
-  const normalize = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase().replace(/\s+/g, ' ');
-  const displayName = value => normalize(normalize(value).replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]/gu, ''));
+  const normalize = value => String(value || '').normalize('NFKC').normalize('NFD').replace(/\p{M}/gu, '').trim().toLocaleLowerCase().replace(/\s+/g, ' ');
+  const displayName = value => normalize(String(value || '').replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]/gu, ''));
   function indexContacts(chats) {
     const byJid = new Map(), byName = new Map(), byDisplayName = new Map();
     const add = (map, key, chat) => { if (!key) return; if (!map.has(key)) map.set(key, []); map.get(key).push(chat); };

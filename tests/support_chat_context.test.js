@@ -46,6 +46,13 @@ test('background checks the live chat before reading or mutating a task', async 
   assert.equal(requests.some(({ url }) => url.includes('/drafts/')), false);
 
   await send({ action: 'SET_CONTEXT', name: 'Segundo', ...next }, whatsapp);
+  await send({ action:'MESSAGES', ...next, tabId, transcriptMessages:[
+    'false_AUDIO000001', 'not-a-whatsapp-key', 'false_AUDIO000001', 'true_AUDIO000002',
+  ] }, whatsapp);
+  const messagesRequest = requests.find(({ url }) => url.includes('/messages?'));
+  const messagesUrl = new URL(messagesRequest.url);
+  assert.equal(messagesUrl.searchParams.get('jid'), next.jid);
+  assert.equal(messagesUrl.searchParams.get('transcripts'), 'false_AUDIO000001,true_AUDIO000002');
   const staleOpen = await send({ action: 'OPEN', ...old }, whatsapp);
   assert.equal(staleOpen.error, 'chat_context_changed');
   assert.equal((await send({ action: 'OPEN', name:'Segundo', ...next }, whatsapp)).ok, true);
@@ -95,7 +102,9 @@ test('browser line comes from the exact tab and cannot be supplied by the panel'
   assert.deepEqual(tabReads, [{id:tabId, action:'GET_WHATSAPP_SELF', frameId:0}]);
 
   reported = '12345@lid'; requests.length = 0;
-  assert.equal((await panelIndex()).error, 'whatsapp_chat_line_unverified');
+  const unverified = await panelIndex();
+  assert.equal(unverified.data.ownLineVerified, false);
+  assert.equal(unverified.data.index, null);
   assert.equal(requests.some(({ url }) => url.endsWith('/index')), false);
   reported = ownJid;
   assert.equal((await panelIndex()).data.index.owner, 'ALSO:active');

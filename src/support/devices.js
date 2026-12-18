@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.378 | Fecha: 2026-12-16
 const express = require('express');
 const { randomBytes } = require('node:crypto');
 const { ObjectId } = require('mongodb');
@@ -157,7 +157,13 @@ function createDeviceRouter({ getService, publicOrigin }) {
     await Promise.all(req.body.messages.slice(offset, offset + 5).map(async input => {
       await assertLease(s, ctx);
       const jid = text(input.jid, 200);
-      const message = { id: text(input.id, 200), jid, observedJid: jid, source: 'baileys', name: text(input.name || '', 200), fromMe: input.fromMe === true, at: new Date(input.at), text: input.contentTooLarge ? ' '.repeat(20001) : text(input.text || '', 20000), audio: input.audio || null, raw: input.raw ? text(input.raw, 64000) : null };
+      let image = null;
+      if (input.image != null) {
+        const bytes = Number(input.image.bytes);
+        if (typeof input.image !== 'object' || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > 256 * 1024 * 1024 || typeof input.image.hasCaption !== 'boolean') fail('invalid_image');
+        image = { mimetype: text(input.image.mimetype || 'image/jpeg', 100), bytes, hasCaption: input.image.hasCaption };
+      }
+      const message = { id: text(input.id, 200), jid, observedJid: jid, source: 'baileys', name: text(input.name || '', 200), fromMe: input.fromMe === true, at: new Date(input.at), text: input.contentTooLarge ? ' '.repeat(20001) : text(input.text || '', 20000), audio: input.audio || null, image, raw: input.raw ? text(input.raw, 64000) : null };
       if (message.raw) {
         let parsed;
         try { parsed = JSON.parse(message.raw); } catch { fail('message_chat_identity_unverified', 409); }

@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.382 | Fecha: 2026-12-18
 const BASE = 'https://asistobot.com.ar/api/support/extension';
 const LOCAL = 'http://127.0.0.1:17658/extension-session';
 const selectedContexts = new Map();
@@ -6,7 +6,7 @@ const exactJid = /^(?:\d{1,20}@(s\.whatsapp\.net|lid)|\d{1,20}(?:-\d{1,20})?@g\.
 const exactOwnPhone = /^\d{7,15}@s\.whatsapp\.net$/;
 const chatActions = new Set(['DRAFTS','MESSAGES','CAPTURE_VISIBLE','RECOVER_AUDIO','ASSIGN_MESSAGES','TASKS_UPDATED',
   'DETAIL','RESOLVE_FOLLOWUP','SAVE','RECONCILE','QUEUE','MANUAL_HUBSPOT','DISMISS','DISCARD_CHANGES','MAIL_HISTORY','MAIL_SEND','PUBLISH']);
-const ownLineActions = new Set(['INDEX','PANEL_INDEX','MESSAGE_KEYS','CONTACT_CONTROL','SET_CONTACT_CONTROL','COMPANY_PROFILE',
+const ownLineActions = new Set(['INDEX','MESSAGE_KEYS','CONTACT_CONTROL','SET_CONTACT_CONTROL','COMPANY_PROFILE',
   'COMPANY_CONTACTS','MAIL_CONTACTS','HUBSPOT_SEARCH']);
 function confirmedOwnLine(response) {
   if (typeof response?.ownJid !== 'string' || !exactOwnPhone.test(response.ownJid)) throw Error('whatsapp_chat_line_unverified');
@@ -117,8 +117,13 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       return api('/messages/keys', { ids: message.ids }, session.csrf);
     }
     if (message.action === 'PANEL_INDEX' && fromPanel) {
+      try { ownJid = await verifyOwnLine(tabId); }
+      catch (error) {
+        if (error.message !== 'whatsapp_chat_line_unverified') throw error;
+        return { session: { ...session, csrf: undefined }, index: null, ownLineVerified: false };
+      }
       const index = await api('/index');
-      return { session: { ...session, csrf: undefined }, index: { ...index, owner: session.tenantId + ':' + session.userId } };
+      return { session: { ...session, csrf: undefined }, index: { ...index, owner: session.tenantId + ':' + session.userId }, ownLineVerified: true };
     }
     if (message.action === 'SESSION') return { ...session, csrf: undefined };
     if (message.action === 'INDEX') {
@@ -147,7 +152,12 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       case 'CONTACT_CONTROL': return api('/contact-control?q=' + encodeURIComponent(String(message.query || '')));
       case 'SET_CONTACT_CONTROL': return api('/contact-control', { jid: String(message.jid || ''), excluded: message.excluded === true }, session.csrf);
       case 'DRAFTS': return api('/drafts' + jidQuery);
-      case 'MESSAGES': return api('/messages' + jidQuery);
+      case 'MESSAGES': {
+        const transcriptMessages = Array.isArray(message.transcriptMessages) ? message.transcriptMessages : [];
+        const transcripts = [...new Set(transcriptMessages.filter(value => typeof value === 'string' && /^(?:true|false)_[A-Za-z0-9]{10,128}$/.test(value)))]
+          .slice(0, 120).join(',');
+        return api('/messages' + jidQuery + (transcripts ? '&transcripts=' + encodeURIComponent(transcripts) : ''));
+      }
       case 'CAPTURE_VISIBLE': return api('/messages/visible', { jid, messages: Array.isArray(message.messages) ? message.messages : [] }, session.csrf);
       case 'RECOVER_AUDIO': {
         const messages = message.messages;

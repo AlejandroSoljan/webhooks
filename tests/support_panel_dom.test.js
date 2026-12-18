@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.377 | Fecha: 2026-12-15
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -126,6 +126,31 @@ test('company profile shows non-subscriber in red, isolates slow results and nev
    assert.equal(profileCalls, 2, 'same company uses bounded short-lived cache');
    w.eval('clearCompanyProfile()'); assert.equal(w.document.querySelector('#companyProfile').hidden, true);
  } finally { w.close(); }
+});
+
+test('typing a missing company shows live HubSpot matches and binds its exact company id', async () => {
+ const dom=new JSDOM(html,{url:'chrome-extension://test/panel.html',runScripts:'outside-only'}),w=dom.window,calls=[];
+ w.chrome={tabs:{query:async()=>[{id:7}]},storage:{session:{get:async()=>({}),set:async()=>({})},onChanged:{addListener(){}}},runtime:{sendMessage:async message=>{
+   calls.push(message);
+   if(message.action==='PANEL_INDEX')return{data:{session:{tenantId:'ALSO',userId:'also',choices:{}},index:{owner:'ALSO:also',chats:[]}}};
+   if(message.action==='HUBSPOT')return{data:{configured:true,portalId:'123'}};
+   if(message.action==='HUBSPOT_SEARCH')return{data:{results:[{id:'42001',properties:{name:'Ferretería del Centro',domain:'ferreteria.example'}}]}};
+   if(message.action==='COMPANY_PROFILE')return{data:{company:{id:'42001',name:'Ferretería del Centro',status:'unknown'}}};
+   throw Error(message.action);
+ }}};
+ try{
+   w.eval(source+'\nglobalThis.setTestCurrent=value=>{current=value;renderFields();};');await pause();
+   w.setTestCurrent({id:'draft',revision:1,fields:{subject:'Solicitud',company:'',companyId:''},source:{}});await pause();
+   const input=w.document.querySelector('#field-company');input.value='Ferretería';input.dispatchEvent(new w.Event('input',{bubbles:true}));
+   await new Promise(resolve=>setTimeout(resolve,450));
+   const search=calls.find(message=>message.action==='HUBSPOT_SEARCH');
+   assert.equal(search?.type,'companies');assert.equal(search?.query,'Ferretería');
+   const suggestion=w.document.querySelector('#hubspot-company-options .company-suggestion');
+   assert.equal(suggestion?.textContent,'Ferretería del Centro · ferreteria.example');
+   suggestion.click();
+   assert.equal(input.value,'Ferretería del Centro');assert.equal(w.document.querySelector('#field-companyId').value,'42001');
+   assert.equal(w.document.querySelector('#hubspot-company-options').hidden,true);
+ }finally{w.close();}
 });
 
 test('the current task status takes precedence over the previously saved HubSpot stage', async () => {

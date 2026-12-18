@@ -1,6 +1,48 @@
-// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.382 | Fecha: 2026-12-18
 const $ = id => document.getElementById(id);
-document.querySelector('.brand img').title = 'Asisto · Extensión ' + (chrome.runtime.getManifest?.().version || '1.0.65');
+const extensionVersion = chrome.runtime.getManifest?.().version || document.querySelector('.brand img')?.title.match(/Extensión (\d+\.\d+\.\d+)/)?.[1] || 'desconocida';
+document.querySelector('.brand img').title = 'Asisto · Extensión ' + extensionVersion;
+let runtimeVersionTimer, runtimeVersionBusy = false;
+function showRuntimeVersion(agent = '') {
+  $('runtimeVersions').textContent = `Extensión ${extensionVersion} · ${agent || 'Agente local: consultando…'}`;
+}
+async function loadRuntimeVersion() {
+  clearTimeout(runtimeVersionTimer);
+  if (runtimeVersionBusy || document.hidden) return;
+  runtimeVersionBusy = true;
+  showRuntimeVersion();
+  try {
+    const response = await fetch('http://127.0.0.1:17658/runtime-info', {
+      method: 'GET', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(3000),
+      headers: { 'X-Asisto-Local': '1', 'X-Asisto-Extension-Id': chrome.runtime.id },
+    });
+    if (!response.ok) {
+      if (response.status === 401) throw Error('unauthorized');
+      if (response.status === 403 || response.status === 404) throw Error('agent_update_required');
+      throw Error('agent_unavailable');
+    }
+    const result = await response.json();
+    if (result?.script !== 'agent.cjs' || !/^\d+\.\d+\.\d+$/.test(result.version || '')) throw Error('version_unavailable');
+    showRuntimeVersion(`Script activo ${result.script}: ${result.version}`);
+  } catch (error) {
+    const status = {
+      unauthorized: 'Agente local: sin autorización',
+      agent_update_required: 'Agente local: actualizá para ver la versión',
+      version_unavailable: 'Agente local: versión no informada',
+      agent_unavailable: 'Agente local: sin respuesta',
+    };
+    showRuntimeVersion(status[error.message] || 'Agente local: versión no disponible');
+  } finally {
+    runtimeVersionBusy = false;
+    if (!document.hidden) runtimeVersionTimer = setTimeout(loadRuntimeVersion, 30000);
+  }
+}
+void loadRuntimeVersion();
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(runtimeVersionTimer);
+  if (!document.hidden) void loadRuntimeVersion();
+});
+window.addEventListener('pagehide', () => clearTimeout(runtimeVersionTimer));
 let owner = '', session, current, metadata, connection, tabId, busy = false, selectionGeneration = 0, refreshGeneration = 0, companyTimer, companyGeneration = 0;
 const requestedTab = Number(new URLSearchParams(location.search).get('waTab'));
 async function whatsappTabId() {
@@ -287,10 +329,11 @@ function renderFields() {
     input.value = key === 'closedDate' ? (displayedFields[key] || '').slice(0, 10) : displayedFields[key] || ''; input.maxLength = key === 'description' ? 100000 : 200;
     if (key === 'companyId') input.onchange = () => { void loadCompanyProfile(input.value.trim()); };
     if (key === 'company') {
-      input.setAttribute('list', 'hubspot-company-options'); input.placeholder = 'Escribí para buscar en HubSpot'; input.autocomplete = 'off';
-      const list = document.createElement('datalist'); list.id = 'hubspot-company-options'; label.append(input, list); $('fields').append(label);
+      input.placeholder = 'Escribí para buscar en HubSpot'; input.autocomplete = 'off'; label.classList.add('company-field');
+      const list = document.createElement('div'); list.id = 'hubspot-company-options'; list.className = 'company-suggestion-list'; list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Empresas encontradas en HubSpot'); list.hidden = true;
+      label.append(input, list); $('fields').append(label);
       input.onfocus = () => loadCompanySuggestions(input.value);
-      input.oninput = () => { $('field-companyId').value = ''; current.fields.companyId = ''; clearCompanyProfile(); clearTimeout(companyTimer); companyTimer = setTimeout(() => loadCompanySuggestions(input.value), 300); };
+      input.oninput = () => { ++companyGeneration; $('field-companyId').value = ''; current.fields.companyId = ''; clearCompanyProfile(); companySuggestions.clear(); list.replaceChildren(); list.hidden = true; clearTimeout(companyTimer); companyTimer = setTimeout(() => loadCompanySuggestions(input.value), 300); };
       input.onchange = () => selectSuggestedCompany(input.value);
       continue;
     }
@@ -352,20 +395,26 @@ const companySuggestions = new Map();
 async function loadCompanySuggestions(query) {
   const generation = ++companyGeneration;
   try {
-    connection ||= await api('HUBSPOT'); if (!connection.configured) return;
-    const result = await api('HUBSPOT_SEARCH', { type: 'companies', query: String(query || '').trim() }); if (generation !== companyGeneration) return;
-    const list = $('hubspot-company-options'); if (!list) return; list.replaceChildren(); companySuggestions.clear();
+    const search = String(query || '').trim(), list = $('hubspot-company-options');
+    if (!list || !search) { if (list) { list.replaceChildren(); list.hidden = true; } return; }
+    connection ||= await api('HUBSPOT'); if (!connection.configured) { notice('Conectá HubSpot para buscar y asociar empresas.', true); return; }
+    const result = await api('HUBSPOT_SEARCH', { type: 'companies', query: search }); if (generation !== companyGeneration) return;
+    list.replaceChildren(); companySuggestions.clear();
     for (const row of result.results || []) {
       const name = row.properties?.name || row.properties?.domain || ('Empresa ' + row.id), domain = row.properties?.domain || '';
       companySuggestions.set(norm(name), { id: row.id, name }); if (domain) companySuggestions.set(norm(domain), { id: row.id, name });
-      const item = document.createElement('option'); item.value = name; item.label = domain; list.append(item);
+      const item = document.createElement('button'); item.type = 'button'; item.className = 'company-suggestion'; item.setAttribute('role', 'option'); item.textContent = domain ? name + ' · ' + domain : name;
+      item.onmousedown = event => event.preventDefault(); item.onclick = () => selectSuggestedCompany(name); list.append(item);
     }
+    list.hidden = !list.childElementCount;
+    if (!list.childElementCount) { const empty = document.createElement('span'); empty.className = 'company-suggestion-empty'; empty.textContent = 'No encontramos empresas con ese nombre.'; list.append(empty); list.hidden = false; }
     selectSuggestedCompany($('field-company')?.value);
   } catch (error) { notice(errors[error.message] || 'No se pudieron consultar las empresas de HubSpot.', true); }
 }
 function selectSuggestedCompany(value) {
   const match = companySuggestions.get(norm(value)); if (!match) return;
   $('field-company').value = match.name; $('field-companyId').value = match.id; current.fields.company = match.name; current.fields.companyId = match.id;
+  $('hubspot-company-options').hidden = true;
   rememberEditorDraft();
   void loadCompanyProfile(match.id);
 }
@@ -410,7 +459,7 @@ const transientConnection = error => ['connection_timeout', 'connection_failed']
 const needsPcApproval = error => ['pc_approval_required', 'agent_not_authorized', 'device_unauthorized', 'authentication_required'].includes(error.message);
 Object.assign(errors, {
   chat_context_changed: 'La conversación cambió. Abrí el chat y esperá a que se identifique antes de continuar.',
-  whatsapp_chat_line_unverified: 'Asisto todavía no pudo verificar que esta pestaña usa la línea vinculada a tu agente.',
+  whatsapp_chat_line_unverified: 'Asisto está conectado, pero esta pestaña todavía no confirmó la línea vinculada. Recargá WhatsApp Web para cargar la extensión actualizada; no se mostrarán tareas hasta verificar la línea.',
   pc_approval_required: 'El agente respondió. Abrí Configuración → Vincular WhatsApp y autorizá esta PC con tu usuario de Asisto.',
   agent_profile_unavailable: 'El agente respondió, pero no pudo leer el perfil de Windows.',
   agent_response_invalid: 'El servicio local respondió con datos que la extensión no reconoce.'
@@ -454,6 +503,20 @@ async function refreshOnce() {
   }
   catch (error) { if (transientConnection(error)) throw error; stopWhatsappStatus(); $('connectionState').textContent = 'Sin conexión con Asisto'; $('account').textContent = 'Sesión no disponible'; throw error; }
   if (generation !== refreshGeneration || contextGeneration !== selectionGeneration) return;
+  if (nextSession && !index) {
+    const nextOwner = nextSession.tenantId + ':' + nextSession.userId;
+    if (owner && nextOwner !== owner) {
+      stopWhatsappStatus(); $('whatsappSettings').open=false; clearCompanyProfile(); profileCache.clear();
+      ++mailGeneration;mailDraftId='';smtpOwner='';$('mailComposer').hidden=true;$('smtpForm').reset();$('smtpPassword').value='';$('mailSettings').open=false;
+    }
+    session = nextSession; owner = nextOwner;
+    clearUnverifiedChat();
+    $('headerContact').textContent = 'Línea de WhatsApp sin confirmar';
+    $('connectionState').textContent = 'Conectado a Asisto';
+    $('account').textContent = session.tenantId + ' · ' + session.username;
+    notice(errors.whatsapp_chat_line_unverified, true);
+    return;
+  }
   const nextOwner = nextSession.tenantId + ':' + nextSession.userId;
   if (owner && nextOwner !== owner) { stopWhatsappStatus(); $('whatsappSettings').open=false; clearCompanyProfile(); profileCache.clear(); }
   if (owner && nextOwner !== owner) { ++mailGeneration;mailDraftId='';smtpOwner='';$('mailComposer').hidden=true;$('smtpForm').reset();$('smtpPassword').value='';$('mailSettings').open=false; }

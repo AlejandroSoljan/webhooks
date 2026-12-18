@@ -172,13 +172,15 @@ test('local audio gateway receives bounded bytes and download uses abort signal 
 });
 test('installed Baileys decrypts audio from directPath without requiring the removed URL field', async () => {
   const b = await import('@whiskeysockets/baileys');
-  const { createCipheriv } = require('node:crypto');
+  const { createCipheriv, createHmac } = require('node:crypto');
   const { downloadAudio } = require('../src/support/baileys');
   const key = Buffer.alloc(32, 8), keys = await b.getMediaKeys(key, 'audio');
   const cipher = createCipheriv('aes-256-cbc', keys.cipherKey, keys.iv);
-  const encrypted = Buffer.concat([cipher.update('fixture audio bytes'), cipher.final(), Buffer.alloc(10)]);
+  const ciphertext = Buffer.concat([cipher.update('fixture audio bytes'), cipher.final()]);
+  const mac = createHmac('sha256', keys.macKey).update(keys.iv).update(ciphertext).digest().subarray(0, 10);
+  const encrypted = Buffer.concat([ciphertext, mac]);
   const originalFetch = global.fetch;
-  global.fetch = async url => { assert.equal(url, 'https://mmg.whatsapp.net/fixture'); return { ok: true, body: Readable.from([encrypted]) }; };
+  global.fetch = async url => { assert.equal(url, 'https://mmg.whatsapp.net/fixture'); return { ok: true, status:200, headers:new Headers(), body: Readable.from([encrypted]) }; };
   try {
     const raw = JSON.stringify({ message: { audioMessage: { directPath: '/fixture', mediaKey: key, url: 'https://sender.invalid/unused' } } }, b.BufferJSON.replacer);
     const bytes = await downloadAudio(raw, { seconds: 5, bytes: 50 });

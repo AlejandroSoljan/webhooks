@@ -1,13 +1,31 @@
-Asisto | Version: 5.00.366 | Fecha: 2026-12-15
+Asisto | Version: 5.00.382 | Fecha: 2026-12-18
 
-ACTUALIZAR UNA INSTALACION EXISTENTE
-1. Extrae el ZIP completo y ejecuta Actualizar.cmd con el mismo usuario de
-   Windows que usa Asisto. El asistente copia la extension y actualiza el
-   agente instalado. Conserva la vinculacion de WhatsApp, el perfil y la cola.
-2. Cuando aparezca "Extension copiada", pulsa Recargar en chrome://extensions
-   para Asisto. Luego recarga WhatsApp Web.
-3. En la consola de Actualizar.cmd podes ver el resultado del agente y la ruta
-   de su registro si Windows no confirma el inicio.
+ACTUALIZAR O INSTALAR DESDE CERO
+1. Extrae el ZIP completo y ejecuta Instalar.cmd con el mismo usuario de
+   Windows. Detecta una instalacion existente y la actualiza conservando la
+   vinculacion, el perfil y la cola; si es una PC nueva, crea un perfil limpio.
+   Actualizar.cmd sigue disponible como accion explicita para PCs existentes.
+2. En ambos casos la extension incluida se copia a la carpeta permanente
+   %LOCALAPPDATA%\AsistoSupport\Extension. En una instalacion nueva queda un
+   acceso directo "Extension Asisto" en el Escritorio.
+3. Primera carga: abre edge://extensions (o chrome://extensions), activa Modo
+   de desarrollador y usa Cargar descomprimida. Selecciona la carpeta indicada
+   arriba. No desinstales la extension ni borres los datos de WhatsApp.
+4. Tras una actualizacion, pulsa Recargar en la tarjeta de Asisto en la pagina
+   de extensiones y luego recarga WhatsApp Web. La ventana del instalador queda
+   abierta para mostrar el resultado.
+5. En una PC nueva, completa la autorizacion de Asisto y el QR de WhatsApp.
+   Si falla el agente, la ventana informa el error y la ruta del registro.
+
+VERSIONES INCLUIDAS
+Agente Windows 5.00.382; extension 1.0.102; Baileys 7.2.3.
+
+IMAGENES DE WHATSAPP
+El agente hace OCR en español localmente para fotos de hasta 8 MB. Solo envia
+texto reconocido; nunca la imagen ni su clave de descarga. Si el texto parece
+mostrar acceso remoto, una contrasena, un codigo o una tarjeta, omite el OCR
+completo de esa foto. Si OCR no esta disponible, la imagen queda indicada como
+evidencia pero puede no aportar una tarea por su contenido visual.
 
 TRANSCRIPCION LOCAL EN ESPANOL
 1. En el engranaje de la extension, abri Transcripcion de audios.
@@ -38,8 +56,9 @@ AGENTE PERSONAL DE WHATSAPP PARA WINDOWS
 
 1. Descomprimi todos los archivos y ejecuta Instalar.cmd.
 2. El instalador prepara Baileys y copia la extension en una carpeta permanente.
-3. En Chrome abre chrome://extensions, activa Modo de desarrollador, pulsa
-   Cargar descomprimida y selecciona la carpeta indicada por el instalador.
+3. En Edge abre edge://extensions (o en Chrome chrome://extensions), activa
+   Modo de desarrollador, pulsa Cargar descomprimida y selecciona la carpeta
+   indicada por el instalador.
    Tambien queda un acceso directo Extension Asisto en el Escritorio.
 4. Ingresa a la web de Asisto con TU usuario y abre Sesiones WhatsApp Web.
 5. Pulsa Escanear mi QR y luego Vincular / reconectar. La web detecta el agente de esta PC y lo asocia con tu usuario y dominio. Si el navegador pide acceso local, permitilo para conectar con el agente.
@@ -49,8 +68,8 @@ Desde ese momento el proceso de Baileys inicia automaticamente al ingresar
 a Windows. Tu PC debe permanecer encendida y conectada a Internet.
 La instalacion y autorizacion se realizan una vez por usuario/PC.
 Una nueva autorizacion reemplaza la PC anterior de ese usuario.
-El agente y el instalador nunca abren el navegador automaticamente. Chrome
-exige confirmar manualmente la carga de una extension no publicada.
+El agente y el instalador nunca abren el navegador automaticamente. Edge y
+Chrome exigen confirmar manualmente la carga de una extension no publicada.
 La renovacion de un codigo pendiente ocurre en segundo plano.
 
 Cada perfil tiene su proceso, sesion y almacenamiento protegido por la

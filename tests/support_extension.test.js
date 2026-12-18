@@ -418,6 +418,23 @@ test('audio overview distinguishes missing media, active transcription and saved
   assert.equal(await status(),'transcribed');
 });
 
+test('messages exposes only requested local transcripts for the exact chat and verified message',async()=>{
+ const jid='123@lid',other='456@lid';
+ const {id:localId}=await service.ingest(scope,{id:'LOCALTRANSCRIPT01',jid,fromMe:false,at:new Date(),text:'',audio:{seconds:8}});
+ const {id:apiId}=await service.ingest(scope,{id:'APITRANSCRIPT0001',jid,fromMe:false,at:new Date(),text:'',audio:{seconds:9}});
+ const {id:otherId}=await service.ingest(scope,{id:'OTHERTRANSCRIPT01',jid:other,fromMe:false,at:new Date(),text:'',audio:{seconds:7}});
+ await service.col('messages').updateOne({_id:localId,...scope},{$set:{payload:vault.seal({text:'Pedir dos kilos de pulpa',raw:null,transcribed:true,transcriptionProvider:'local'},localId)}});
+ await service.col('messages').updateOne({_id:apiId,...scope},{$set:{payload:vault.seal({text:'Texto del proveedor API',raw:null,transcribed:true,transcriptionProvider:'api'},apiId)}});
+ await service.col('messages').updateOne({_id:otherId,...scope},{$set:{payload:vault.seal({text:'Conversación distinta',raw:null,transcribed:true,transcriptionProvider:'local'},otherId)}});
+ const result=await call('/messages?jid='+encodeURIComponent(jid)+'&transcripts='+encodeURIComponent('false_LOCALTRANSCRIPT01,false_APITRANSCRIPT0001,false_OTHERTRANSCRIPT01'));
+ assert.equal(result.status,200);
+ const local=result.data.messages.find(row=>row.waId==='LOCALTRANSCRIPT01');
+ const api=result.data.messages.find(row=>row.waId==='APITRANSCRIPT0001');
+ assert.equal(local.localTranscript,'Pedir dos kilos de pulpa');
+ assert.equal(api.localTranscript,undefined);
+ assert.equal(result.data.messages.some(row=>row.waId==='OTHERTRANSCRIPT01'),false);
+});
+
 test('visible capture does not recreate a saved task when Baileys already stored the same message under a contact alias',async()=>{
  const canonical='123@lid',alias='5491234567890@s.whatsapp.net',at=new Date(Date.now()-20000),body='El cliente confirmó que ya quedó resuelto';
  await verifyPair(canonical,alias);
@@ -617,6 +634,41 @@ test('WhatsApp contact reader exports only names and normalized identifiers from
  assert.deepEqual(JSON.parse(JSON.stringify(contacts)),[{name:'Vane',aliases:['123@lid','549123@s.whatsapp.net']},{name:'Gime',aliases:['456@lid']}]);assert.ok(!JSON.stringify(messages).includes('never-copy'));assert.ok(messages.at(-1).value.complete);
  messages.length=0; listener({source:page,origin:'https://web.whatsapp.com',data:{source:'asisto-whatsapp-contacts-v1',request:true}});
  assert.equal(messages[0].value.contacts[0].name,'Vane');
+});
+test('WhatsApp contact reader merges direct chat identities and LID aliases from model-storage',async()=>{
+ const vm=require('node:vm'),fs=require('node:fs');const messages=[],requestedModules=[];
+ const stores={
+  contact:[{id:{$1:'111@lid'},phoneNumber:{$1:'5499111111111@c.us'},name:'Transcur Conrado',privateField:'never-copy'}],
+  chat:[{id:{$1:'111@lid'},formattedTitle:'Transcur Conrado'},{id:{$1:'222@s.whatsapp.net'},name:'Vane'},{id:{$1:'123-456@g.us'},subject:'Grupo ALSO'}],
+ };
+ const db={objectStoreNames:{contains:name=>Object.hasOwn(stores,name)},transaction:name=>({objectStore:()=>({openCursor(){let position=0;const rows=stores[name];const request={};queueMicrotask(function next(){const value=rows[position++];request.result=value?{value,continue:()=>queueMicrotask(next)}:null;request.onsuccess();});return request;}})}),close(){}};
+ const indexedDB={databases:async()=>[{name:'model-storage'}],open(){const request={result:db};queueMicrotask(()=>request.onsuccess());return request;}};
+ const page={require:name=>{requestedModules.push(name);return null;},postMessage:(value,target)=>messages.push({value,target}),addEventListener(){}};
+ vm.runInNewContext(fs.readFileSync(require.resolve('../extensions/whatsapp-support/contacts-main.js'),'utf8'),{indexedDB,location:{origin:'https://web.whatsapp.com'},window:page});
+ await new Promise(resolve=>setTimeout(resolve,20));
+ const contacts=messages.flatMap(message=>message.value.contacts||[]);
+ assert.deepEqual(JSON.parse(JSON.stringify(contacts)),[
+  {name:'Transcur Conrado',aliases:['111@lid','5499111111111@s.whatsapp.net']},
+  {name:'Vane',aliases:['222@s.whatsapp.net']},
+  {name:'Grupo ALSO',aliases:['123-456@g.us']},
+ ]);
+ assert.deepEqual(requestedModules,[],'automatic contact marks do not query version-specific WhatsApp modules');
+ assert.ok(!JSON.stringify(messages).includes('never-copy'));assert.ok(messages.at(-1).value.complete);
+});
+test('WhatsApp directory retries until model-storage is ready and does not mark a partial directory complete',async()=>{
+ const vm=require('node:vm'),fs=require('node:fs');const messages=[];let available=false,timer;
+ const rows=[{id:{$1:'333@lid'},phoneNumber:{$1:'5499333333333@c.us'},name:'Tra Hughes'}];
+ const store={openCursor(){let position=0;const request={};queueMicrotask(function next(){const value=rows[position++];request.result=value?{value,continue:()=>queueMicrotask(next)}:null;request.onsuccess();});return request;}};
+ const db={objectStoreNames:{contains:name=>name==='contact'},transaction:()=>({objectStore:()=>store}),close(){}};
+ const indexedDB={databases:async()=>available?[{name:'model-storage'}]:[],open(){const request={result:db};queueMicrotask(()=>request.onsuccess());return request;}};
+ const page={postMessage:(value,target)=>messages.push({value,target}),addEventListener(){},setTimeout:callback=>{timer=callback;return 1;},clearTimeout(){}};
+ vm.runInNewContext(fs.readFileSync(require.resolve('../extensions/whatsapp-support/contacts-main.js'),'utf8'),{indexedDB,location:{origin:'https://web.whatsapp.com'},window:page});
+ await new Promise(resolve=>setTimeout(resolve,20));
+ assert.equal(messages.some(message=>message.value.complete),false,'do not complete before WhatsApp has loaded its address book');
+ assert.equal(typeof timer,'function');available=true;await timer();await new Promise(resolve=>setTimeout(resolve,20));
+ const contacts=messages.flatMap(message=>message.value.contacts||[]);
+ assert.deepEqual(JSON.parse(JSON.stringify(contacts)),[{name:'Tra Hughes',aliases:['333@lid','5499333333333@s.whatsapp.net']}]);
+ assert.equal(messages.at(-1).value.complete,true);
 });
 test('explicit selection imports missing keyed readable messages once and preserves stored evidence', async () => {
  const jid = '123@s.whatsapp.net';

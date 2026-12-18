@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.369 | Fecha: 2026-12-15
+// Asisto | Version: 5.00.378 | Fecha: 2026-12-16
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -7,7 +7,7 @@ const source = fs.readFileSync(require.resolve('../extensions/whatsapp-support/c
 const matcher = fs.readFileSync(require.resolve('../extensions/whatsapp-support/matcher.js'), 'utf8');
 const bridge = fs.readFileSync(require.resolve('../extensions/whatsapp-support/contacts-main.js'), 'utf8');
 const pause = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
-async function mount(serverMessages = []) {
+async function mount(serverMessages = [], indexResponder = null) {
   const dom = new JSDOM(`<div id="main"><header data-jid="123@lid"><span dir="auto">Tecnoaplicaciones Magali</span></header><div data-id="unrelated"></div><section id="messages">
     <div role="row" data-id="false_123@lid_AUDIO000001"><div class="message-in"><span data-icon="audio-play"></span></div></div>
     <div role="row" data-id="true_123@lid_AUDIO000002"><div class="message-out"><span data-icon="audio-play"></span></div></div>
@@ -16,7 +16,7 @@ async function mount(serverMessages = []) {
   const calls = [], w = dom.window;
   w.chrome = { runtime: { id: 'test', onMessage: { addListener(listener) { w.fixtureIncoming = listener; } }, sendMessage: async message => {
     calls.push(message);
-    if (message.action === 'INDEX') return { data: { owner: 'ALSO:also', ownJid: '5491111111111@s.whatsapp.net', chats: [], knownChats: [] } };
+    if (message.action === 'INDEX') return indexResponder ? indexResponder(message, calls) : { data: { owner: 'ALSO:also', ownJid: '5491111111111@s.whatsapp.net', chats: [], knownChats: [] } };
     if (message.action === 'ACTIVE_CONTEXT') return { data: { jid: '999@lid', name: 'Otro contacto' } };
     if (message.action === 'MESSAGES') return { data: { jid: message.jid, tasks: [], messages: serverMessages.map(row => ({ jid: message.jid, ...row })) } };
     return { ok: true };
@@ -152,6 +152,152 @@ test('the selected contact gets a badge only while its verified conversation is 
   } finally { dom.window.close(); }
 });
 
+test('a selected chat without exposed message IDs resolves only through its unique verified directory identity', async () => {
+  const { dom, w, calls } = await mount();
+  try {
+    const originalSend = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = message => {
+      if (message.action === 'INDEX') return Promise.resolve({ data: {
+        owner:'ALSO:also', ownJid:'5491111111111@s.whatsapp.net',
+        chats:[{ jid:'456@lid', aliases:['456@lid','5499444444444@s.whatsapp.net'], name:'Pettarin Vacarini Alfredo', count:1 }],
+        knownChats:[{ jid:'456@lid', aliases:['456@lid','5499444444444@s.whatsapp.net'], name:'Pettarin Vacarini Alfredo', count:1 }],
+      } });
+      if (message.action === 'SET_CONTEXT') { calls.push(message); return Promise.resolve({ ok:true }); }
+      if (message.action === 'MESSAGES') { calls.push(message); return Promise.resolve({ data:{ jid:message.jid, tasks:[], messages:[] } }); }
+      return originalSend(message);
+    };
+    const header = w.document.querySelector('#main header');
+    header.removeAttribute('data-jid');
+    header.querySelector('span').textContent = 'Pettarin Vacarini Alfredo';
+    w.document.querySelector('#messages').replaceChildren();
+    const sidebar = w.document.createElement('div');
+    sidebar.id = 'pane-side';
+    sidebar.innerHTML = '<div role="row"><div aria-selected="true"><span dir="auto">Pettarin Vacarini Alfredo</span></div></div>';
+    w.document.body.prepend(sidebar);
+    w.dispatchEvent(new w.MessageEvent('message', { source:w, origin:w.location.origin, data:{
+      source:'asisto-whatsapp-contacts-v1',
+      contacts:[{ name:'Pettarin Vacarini Alfredo', aliases:['456@lid','5499444444444@s.whatsapp.net'] }],
+      complete:true,
+    } }));
+    w.fixturePoll();
+    await pause(500);
+    assert.ok(calls.some(call => call.action === 'SET_CONTEXT' && call.jid === '456@lid'));
+    assert.ok(calls.some(call => call.action === 'MESSAGES' && call.jid === '456@lid'));
+  } finally { dom.window.close(); }
+});
+
+test('a chat with unresolved visible message IDs still resolves through its unique verified directory identity', async () => {
+  const { dom, w, calls } = await mount();
+  try {
+    const originalSend = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = message => {
+      if (message.action === 'INDEX') return Promise.resolve({ data: {
+        owner:'ALSO:also', ownJid:'5491111111111@s.whatsapp.net',
+        chats:[{ jid:'987@lid', aliases:['987@lid','5499777777777@s.whatsapp.net'], name:'Mirko Cubells', count:2 }],
+        knownChats:[{ jid:'987@lid', aliases:['987@lid','5499777777777@s.whatsapp.net'], name:'Mirko Cubells', count:2 }],
+      } });
+      if (message.action === 'MESSAGE_KEYS') return Promise.resolve({ data:{ keys:[] } });
+      if (message.action === 'SET_CONTEXT' || message.action === 'MESSAGES') { calls.push(message); return Promise.resolve({ data:{ jid:message.jid, tasks:[], messages:[] } }); }
+      return originalSend(message);
+    };
+    const header = w.document.querySelector('#main header');
+    header.removeAttribute('data-jid');
+    header.querySelector('span').textContent = 'Mirko Cubells';
+    const section = w.document.querySelector('#messages');
+    const row = w.document.createElement('div'); row.dataset.id = 'BARE00000019'; section.replaceChildren(row);
+    const sidebar = w.document.createElement('div');
+    sidebar.id = 'pane-side';
+    sidebar.innerHTML = '<div role="row"><div aria-selected="true"><span dir="auto">Mirko Cubells</span></div></div>';
+    w.document.body.prepend(sidebar);
+    w.dispatchEvent(new w.MessageEvent('message', { source:w, origin:w.location.origin, data:{
+      source:'asisto-whatsapp-contacts-v1', contacts:[{ name:'Mirko Cubells', aliases:['987@lid','5499777777777@s.whatsapp.net'] }], complete:true,
+    } }));
+    w.fixturePoll();
+    await pause(600);
+    assert.ok(calls.some(call => call.action === 'SET_CONTEXT' && call.jid === '987@lid'));
+    assert.ok(calls.some(call => call.action === 'MESSAGES' && call.jid === '987@lid'));
+  } finally { dom.window.close(); }
+});
+
+test('accent differences resolve one verified contact without mixing duplicate names', async () => {
+  const { dom, w, calls } = await mount();
+  try {
+    const originalSend = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = message => {
+      if (message.action === 'INDEX') return Promise.resolve({ data: {
+        owner:'ALSO:also', ownJid:'5491111111111@s.whatsapp.net',
+        chats:[{ jid:'456@lid', aliases:['456@lid','5499444444444@s.whatsapp.net'], name:'Metalurgica Mion', count:1 }],
+        knownChats:[{ jid:'456@lid', aliases:['456@lid','5499444444444@s.whatsapp.net'], name:'Metalurgica Mion', count:1 }],
+      } });
+      if (message.action === 'SET_CONTEXT' || message.action === 'MESSAGES') { calls.push(message); return Promise.resolve({ data:{ jid:message.jid, tasks:[], messages:[] } }); }
+      return originalSend(message);
+    };
+    const header = w.document.querySelector('#main header');
+    header.removeAttribute('data-jid');
+    header.querySelector('span').textContent = 'Metalúrgica Mion';
+    w.document.querySelector('#messages').replaceChildren();
+    const sidebar = w.document.createElement('div');
+    sidebar.id = 'pane-side';
+    sidebar.innerHTML = '<div role="row"><div aria-selected="true"><span dir="auto">Metalúrgica Mion</span></div></div>';
+    w.document.body.prepend(sidebar);
+    w.dispatchEvent(new w.MessageEvent('message', { source:w, origin:w.location.origin, data:{
+      source:'asisto-whatsapp-contacts-v1',
+      contacts:[{ name:'Metalúrgica Mion', aliases:['456@lid','5499444444444@s.whatsapp.net'] }],
+      complete:true,
+    } }));
+    w.fixturePoll();
+    await pause(600);
+    assert.ok(calls.some(call => call.action === 'SET_CONTEXT' && call.jid === '456@lid'));
+    assert.ok(calls.some(call => call.action === 'MESSAGES' && call.jid === '456@lid'));
+
+    const duplicateIndex = [
+      { jid:'123@lid', name:'Metalurgica Mion', count:1 },
+      { jid:'789@lid', name:'Metalúrgica Mion', count:1 },
+    ];
+    const duplicateContacts = [
+      { name:'Metalurgica Mion', aliases:['123@lid'] },
+      { name:'Metalúrgica Mion', aliases:['789@lid'] },
+    ];
+    assert.equal(w.AsistoMatch.matchNamedContact(duplicateIndex, duplicateContacts, { name:'Metalúrgica Mion' }), null);
+  } finally { dom.window.close(); }
+});
+
+test('unresolved message IDs never choose between duplicate contact names', async () => {
+  const { dom, w, calls } = await mount();
+  try {
+    const originalSend = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = message => {
+      if (message.action === 'INDEX') return Promise.resolve({ data: {
+        owner:'ALSO:also', ownJid:'5491111111111@s.whatsapp.net',
+        chats:[
+          { jid:'987@lid', aliases:['987@lid','5499777777777@s.whatsapp.net'], name:'Comercial Norte', count:1 },
+          { jid:'654@lid', aliases:['654@lid','5499666666666@s.whatsapp.net'], name:'Comercial Norte', count:1 },
+        ], knownChats:[],
+      } });
+      if (message.action === 'MESSAGE_KEYS') return Promise.resolve({ data:{ keys:[] } });
+      if (message.action === 'SET_CONTEXT' || message.action === 'MESSAGES') { calls.push(message); return Promise.resolve({ data:{ jid:message.jid, tasks:[], messages:[] } }); }
+      return originalSend(message);
+    };
+    const header = w.document.querySelector('#main header');
+    header.removeAttribute('data-jid');
+    header.querySelector('span').textContent = 'Comercial Norte';
+    const row = w.document.createElement('div'); row.dataset.id = 'BARE00000020'; w.document.querySelector('#messages').replaceChildren(row);
+    const sidebar = w.document.createElement('div');
+    sidebar.id = 'pane-side';
+    sidebar.innerHTML = '<div role="row"><div aria-selected="true"><span dir="auto">Comercial Norte</span></div></div>';
+    w.document.body.prepend(sidebar);
+    w.dispatchEvent(new w.MessageEvent('message', { source:w, origin:w.location.origin, data:{
+      source:'asisto-whatsapp-contacts-v1', contacts:[
+        { name:'Comercial Norte', aliases:['987@lid','5499777777777@s.whatsapp.net'] },
+        { name:'Comércial Norte', aliases:['654@lid','5499666666666@s.whatsapp.net'] },
+      ], complete:true,
+    } }));
+    w.fixturePoll();
+    await pause(600);
+    assert.equal(calls.some(call => ['SET_CONTEXT','MESSAGES'].includes(call.action) && ['987@lid','654@lid'].includes(call.jid)), false);
+  } finally { dom.window.close(); }
+});
+
 test('the WhatsApp bridge accepts the live device number and rejects conflicting self numbers', async () => {
   const dom = new JSDOM('', { url: 'https://web.whatsapp.com/', runScripts: 'outside-only' });
   const w = dom.window, replies = [];
@@ -226,6 +372,68 @@ test('all unopened chat rows get their own pending badge from a unique WhatsApp 
     await pause(500);
     assert.equal(patricia.querySelector('.asisto-task-badge')?.dataset.jid, '111@lid');
     assert.equal(conrado.querySelector('.asisto-task-badge')?.dataset.jid, '222@lid');
+  } finally { dom.window.close(); }
+});
+
+test('WhatsApp opening marks all pending chat rows automatically without clicking a contact', async () => {
+  const { dom, w } = await mount();
+  try {
+    const originalSend = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = message => message.action === 'INDEX' ? Promise.resolve({ data: {
+      owner:'ALSO:also', ownJid:'5491000000000@s.whatsapp.net',
+      chats:[
+        { jid:'111@lid', aliases:['111@lid','5499111111111@s.whatsapp.net'], name:'Transcur Conrado', count:2 },
+        { jid:'222@s.whatsapp.net', name:'Vane', count:1 },
+      ], knownChats:[],
+    } }) : originalSend(message);
+    const contactRows=[
+      { id:{$1:'111@lid'}, phoneNumber:{$1:'5499111111111@c.us'}, name:'Transcur Conrado' },
+      { id:{$1:'222@s.whatsapp.net'}, name:'Vane' },
+    ];
+    const contactStore={openCursor(){let position=0;const request={};queueMicrotask(function next(){const value=contactRows[position++];request.result=value?{value,continue:()=>queueMicrotask(next)}:null;request.onsuccess();});return request;}};
+    const db={objectStoreNames:{contains:name=>name==='contact'},transaction:()=>({objectStore:()=>contactStore}),close(){}};
+    Object.defineProperty(w,'indexedDB',{configurable:true,value:{databases:async()=>[{name:'model-storage'}],open(){const request={result:db};queueMicrotask(()=>request.onsuccess());return request;}}});
+    w.postMessage=(data,targetOrigin)=>{
+      if(data?.source==='asisto-whatsapp-contacts-v1') w.dispatchEvent(new w.MessageEvent('message',{source:w,origin:w.location.origin,data}));
+    };
+    const sidebar=w.document.createElement('div');sidebar.id='pane-side';
+    sidebar.innerHTML='<div role="row"><span dir="auto">Transcur Conrado</span></div><div role="row"><span dir="auto">Vane</span></div>';
+    w.document.body.prepend(sidebar);
+    w.eval(bridge);
+    w.fixturePoll();
+    await pause(600);
+    const rows=[...sidebar.querySelectorAll('[role="row"]')];
+    assert.equal(rows.every(row=>!row.querySelector('[aria-selected="true"]')),true,'no contact was opened');
+    assert.equal(rows[0].querySelector('.asisto-task-badge')?.textContent,'✓ 2');
+    assert.equal(rows[1].querySelector('.asisto-task-badge')?.textContent,'✓ 1');
+  } finally { dom.window.close(); }
+});
+
+test('automatic task marks retry the full index when WhatsApp opens before its line is verified', async () => {
+  let attempts = 0;
+  const { dom, w } = await mount([], () => {
+    attempts++;
+    return attempts === 1 ? { error:'whatsapp_chat_line_unverified' } : { data: {
+      owner:'ALSO:also', ownJid:'5491000000000@s.whatsapp.net',
+      chats:[{ jid:'333@lid', aliases:['333@lid','5499333333333@s.whatsapp.net'], name:'Tra Hughes', count:3 }],
+      knownChats:[],
+    } };
+  });
+  try {
+    const sidebar = w.document.createElement('div'); sidebar.id = 'pane-side';
+    sidebar.innerHTML = '<div role="row"><span dir="auto">Tra Hughes</span></div>';
+    w.document.body.prepend(sidebar);
+    w.dispatchEvent(new w.MessageEvent('message', { source:w, origin:w.location.origin, data: {
+      source:'asisto-whatsapp-contacts-v1', contacts:[{ name:'Tra Hughes', aliases:['333@lid','5499333333333@s.whatsapp.net'] }],
+    } }));
+    w.dispatchEvent(new w.MessageEvent('message', { source:w, origin:w.location.origin, data: {
+      source:'asisto-whatsapp-contacts-v1', complete:true,
+    } }));
+    w.fixturePoll();
+    await pause(1400);
+    assert.ok(attempts >= 2, 'the index was retried after the startup identity race');
+    assert.equal(sidebar.querySelector('.asisto-task-badge')?.textContent, '✓ 3');
+    assert.equal(sidebar.querySelector('[aria-selected="true"]'), null, 'no contact had to be opened');
   } finally { dom.window.close(); }
 });
 
@@ -666,6 +874,25 @@ test('an audio stays selected when its transcription appears after the click', a
     assert.equal(w.document.querySelector(`.asisto-message-control[data-asisto-message-id="${id}"] input`).checked, true);
     w.document.querySelector('.asisto-message-toolbar .primary').click(); await pause();
     assert.match(calls.find(call => call.action === 'ASSIGN_MESSAGES').selectedMessages[0].text, /período contable/);
+  } finally { dom.window.close(); }
+});
+test('a completed local transcription appears inside its own audio bubble and never shows a PC processing label', async () => {
+  const audio = { waId:'AUDIO000001', fromMe:false, audio:true, audioStatus:'pending' };
+  const { dom, w, calls } = await mount([audio]);
+  try {
+    const row = w.document.querySelector('#messages [data-id="false_123@lid_AUDIO000001"]');
+    await pause(350);
+    assert.equal(row.querySelector('.asisto-audio-transcript'), null, 'pending audio has no transcript label');
+    audio.audioStatus = 'transcribed';
+    audio.localTranscript = 'El cliente solicita dos kilos de pulpa.';
+    w.fixturePoll(); await pause(350);
+    const transcript = row.querySelector('.message-in .asisto-audio-transcript');
+    assert.equal(transcript?.textContent, audio.localTranscript);
+    assert.equal(transcript?.dataset.asistoMessageId, 'false_123@lid_AUDIO000001');
+    assert.equal(transcript?.getAttribute('aria-label'), 'Transcripción del audio');
+    assert.doesNotMatch(transcript?.textContent || '', /transcripci[oó]n procesada en esta pc/i);
+    const request = calls.find(call => call.action === 'MESSAGES');
+    assert.ok(request.transcriptMessages.includes('false_AUDIO000001'));
   } finally { dom.window.close(); }
 });
 test('an assigned message is visually distinct and can still be selected and deselected', async () => {

@@ -1,10 +1,19 @@
-// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.382 | Fecha: 2026-12-18
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { storage } = require('./storage.cjs');
 const { startLocal } = require('./local.cjs');
+const BUILD_VERSION = (() => {
+  try {
+    const source = fs.readFileSync(__filename, 'utf8').slice(0, 240);
+    const embedded = /^\/\/ Asisto \| Version: (\d+\.\d+\.\d+) \|/m.exec(source)?.[1];
+    if (embedded) return embedded;
+  } catch {}
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'ASISTO_VERSION.json'), 'utf8')).version; }
+  catch { return null; }
+})();
 const BASE = 'https://asistobot.com.ar';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const MAX_UPLOAD_BYTES = 110000;
@@ -63,8 +72,9 @@ async function run(options = {}) {
   const profile = options.profile || process.argv[2];
   if (!profile || !path.isAbsolute(profile)) throw new Error('Profile required');
   const store = options.store || storage(profile), instance = crypto.randomUUID(), pause = options.sleep || sleep;
-  const status = value => fs.writeFileSync(path.join(profile, 'status.json'), JSON.stringify({ ...value, updatedAt: new Date().toISOString() }));
-  let account = store.read('account'), socket, readySocket, socketGeneration = 0, stopped = false, retryAt = 0, tail = Promise.resolve();
+  const inbound = { upsertEvents: 0, messagesObserved: 0, messagesProcessed: 0, pendingBatches: 0, lastUpsertAt: null, lastUpsertType: null };
+  const status = value => fs.writeFileSync(path.join(profile, 'status.json'), JSON.stringify({ ...value, ...(BUILD_VERSION ? { agentVersion: BUILD_VERSION } : {}), inbound: { ...inbound }, updatedAt: new Date().toISOString() }));
+  let account = store.read('account'), socket, readySocket, socketGeneration = 0, stopped = false, retryAt = 0, tail = Promise.resolve(), releaseInbound = () => {};
   if (!options.loadBaileys) require('./media-stream-patch.cjs').applyMediaStreamPatch();
   const b = await (options.loadBaileys || (() => import('@whiskeysockets/baileys')))();
   let webVersion, refreshWebVersionAt = 0;
@@ -74,7 +84,7 @@ async function run(options = {}) {
     return response.json();
   };
   options.transcription?.setRemote(request);
-  const stopSocket = () => { socketGeneration++; const current = socket; socket = undefined; readySocket = undefined; current?.end(undefined); };
+  const stopSocket = () => { socketGeneration++; releaseInbound(); releaseInbound = () => {}; const current = socket; socket = undefined; readySocket = undefined; current?.end(undefined); };
   if (options.audioRecovery) options.audioRecovery.request = messages => {
     const active = socket;
     if (!active || active !== readySocket || typeof active.requestPlaceholderResend !== 'function') throw new Error('whatsapp_not_connected');
@@ -193,8 +203,11 @@ async function run(options = {}) {
   const recentFirst = ids => ids.sort((a, b) => (order.get(b) || 0) - (order.get(a) || 0));
   const groupNames = new Map();
   const rememberGroups = rows => { for (const row of rows || []) { const name = row.subject || row.name; if (row.id?.endsWith('@g.us') && name) groupNames.set(row.id, name); } };
-  const queue = async (messages, historical = false) => {
+  const imageOcr = require('./image-ocr.cjs');
+  const recognizeImage = options.recognizeImage || imageOcr.recognizeMessage;
+  const queue = async (messages, historical = false, isCurrent = () => true) => {
     for (let offset = 0; offset < messages.length; offset += 50) {
+      if (!isCurrent()) return;
       const batch = messages.slice(offset, offset + 50).filter(Boolean);
       rememberContacts(batch.filter(raw => !raw.key?.fromMe && raw.pushName).map(raw => ({ id: raw.key?.remoteJid, notify: raw.pushName })));
       const index = new Set(store.read('outbox-index') || []);
@@ -204,15 +217,26 @@ async function run(options = {}) {
         if (!Number.isFinite(+at) || +at <= 0) continue;
         const msg = b.normalizeMessageContent(raw.message), jid = raw.key?.remoteJid;
         if (!msg || !raw.key?.id || !/^(?:[^@]+@(s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us)$/.test(jid || '')) continue;
-        const content = msg.conversation || msg.extendedTextMessage?.text || msg.imageMessage?.caption || msg.documentMessage?.caption || '';
+        const id = crypto.createHash('sha256').update(JSON.stringify([jid, raw.key.id, !!raw.key.fromMe])).digest('hex');
+        if (seen.has(id)) continue;
+        const image = msg.imageMessage, video = msg.videoMessage;
+        const caption = msg.conversation || msg.extendedTextMessage?.text || image?.caption || video?.caption || msg.documentMessage?.caption || '';
+        let content = caption;
+        if (image) {
+          let recognized = '';
+          try { recognized = await recognizeImage(image, b); } catch { /* Keep an honest placeholder; never upload the image bytes. */ }
+          if (recognized) content = [caption, '[Texto detectado localmente en la imagen]', recognized].filter(Boolean).join('\n');
+          else if (!content) content = '[Imagen recibida sin texto]';
+        }
+        if (!isCurrent()) return;
+        if (video && !content) content = '[Video recibido sin texto]';
         if (!content && !msg.audioMessage) continue;
         const audio = msg.audioMessage;
-        const message = { id: raw.key.id, jid, fromMe: !!raw.key.fromMe, name: jid.endsWith('@g.us') ? groupNames.get(jid) || '' : contactName(jid), at: at.toISOString(), text: content.length > 20000 ? '' : content, contentTooLarge: content.length > 20000, audio: audio ? { seconds: Number(audio.seconds || 0), mimetype: audio.mimetype || 'audio/ogg', bytes: Number(audio.fileLength || 0) } : null, raw: audio ? JSON.stringify(raw, b.BufferJSON.replacer) : null };
-        const id = crypto.createHash('sha256').update(JSON.stringify([jid, raw.key.id, !!raw.key.fromMe])).digest('hex');
+        const message = { id: raw.key.id, jid, fromMe: !!raw.key.fromMe, name: jid.endsWith('@g.us') ? groupNames.get(jid) || '' : contactName(jid), at: at.toISOString(), text: content.length > 20000 ? '' : content, contentTooLarge: content.length > 20000, audio: audio ? { seconds: Number(audio.seconds || 0), mimetype: audio.mimetype || 'audio/ogg', bytes: Number(audio.fileLength || 0) } : null, image: image ? { mimetype: image.mimetype || 'image/jpeg', bytes: Number(image.fileLength || 0), hasCaption: !!image.caption } : null, raw: audio ? JSON.stringify(raw, b.BufferJSON.replacer) : null };
         // An interrupted upload is replayed idempotently using the WhatsApp ID.
-        if (!seen.has(id)) { store.write('outbox:' + id, { ...message, historical }); index.add(id); seen.add(id); order.set(id, +at); changed = true; }
+        store.write('outbox:' + id, { ...message, historical }); index.add(id); seen.add(id); order.set(id, +at); changed = true;
       }
-      if (changed) { store.write('outbox-index', recentFirst([...index])); store.write('outbox-order', Object.fromEntries(order)); }
+      if (changed && isCurrent()) { store.write('outbox-index', recentFirst([...index])); store.write('outbox-order', Object.fromEntries(order)); }
       // Large history events must yield so heartbeat and uploads keep running.
       await pause(0);
     }
@@ -230,20 +254,83 @@ async function run(options = {}) {
     const creds = readAuth('creds') || b.initAuthCreds(); writeAuth('creds', creds);
     const generation = ++socketGeneration;
     const active = b.default({ ...(webVersion ? { version: webVersion } : {}), auth: { creds, keys: {
-      async get(type, ids) { const result = {}; for (const id of ids) { let value = readAuth(type + ':' + id); if (type === 'app-state-sync-key' && value) value = b.proto.Message.AppStateSyncKeyData.fromObject(value); result[id] = value; } return result; },
+      async get(type, ids) { const result = {}; for (const id of ids) { let value = readAuth(type + ':' + id); if (type === 'app-state-sync-key' && value) value = b.proto.Message.AppStateSyncKeyData.create(value); result[id] = value; } return result; },
       async set(data) { for (const [type, values] of Object.entries(data)) for (const [id, value] of Object.entries(values)) writeAuth(type + ':' + id, value); },
     } }, logger: require('pino')({ level: 'silent' }), markOnlineOnConnect: false, syncFullHistory: true, shouldSyncHistoryMessage: () => true, shouldIgnoreJid: jid => /@(broadcast|newsletter)$/.test(jid), getMessage: async () => undefined });
     socket = active;
-    const event = fn => { tail = tail.then(async () => { if (generation === socketGeneration) await fn(); }).catch(() => { if (generation === socketGeneration) { stopSocket(); retryAt = Date.now() + 15000; } }); };
+    // Keep inbound messages off the connection/contact event chain. Contact snapshot
+    // restoration and history imports can take minutes; neither may hold live upserts.
+    let openInbound;
+    let inboundOpened = false;
+    const inboundReady = new Promise(resolve => { openInbound = () => { if (!inboundOpened) { inboundOpened = true; resolve(); } }; });
+    releaseInbound = openInbound;
+    const liveMessages = [], historyMessages = [];
+    let drainingMessages = false;
+    const failSocket = () => { if (generation === socketGeneration) { stopSocket(); retryAt = Date.now() + 15000; } };
+    const drainMessages = () => {
+      if (drainingMessages) return;
+      drainingMessages = true;
+      void (async () => {
+        await inboundReady;
+        while (generation === socketGeneration && readySocket === active) {
+          const job = liveMessages.shift() || historyMessages.shift();
+          if (!job) break;
+          job.before?.();
+          await queue(job.messages, job.historical, () => generation === socketGeneration && readySocket === active);
+          inbound.messagesProcessed += job.messages.length;
+          inbound.pendingBatches = Math.max(0, inbound.pendingBatches - 1);
+        }
+      })().catch(failSocket).finally(() => {
+        drainingMessages = false;
+        if (generation === socketGeneration && readySocket === active && (liveMessages.length || historyMessages.length)) drainMessages();
+      });
+    };
+    const enqueueMessages = (messages, historical = false, before) => {
+      const rows = messages || [];
+      if (!rows.length) { if (before) { (historical ? historyMessages : liveMessages).push({ messages: [], historical, before }); inbound.pendingBatches++; } }
+      for (let offset = 0; offset < rows.length; offset += 25) {
+        (historical ? historyMessages : liveMessages).push({ messages: rows.slice(offset, offset + 25), historical, ...(offset === 0 && before ? { before } : {}) });
+        inbound.pendingBatches++;
+      }
+      drainMessages();
+    };
+    const event = fn => { tail = tail.then(async () => { if (generation === socketGeneration) await fn(); }).catch(failSocket); };
     active.ev.on('creds.update', () => event(() => writeAuth('creds', creds)));
-    active.ev.on('messages.upsert', update => event(() => queue(update.messages, update.type === 'append')));
-    active.ev.on('messaging-history.set', update => event(() => { rememberContacts(update.contacts); rememberGroups(update.chats); return queue(update.messages || [], true); }));
+    active.ev.on('messages.upsert', update => {
+      const messages = update.messages || [];
+      inbound.upsertEvents++;
+      inbound.messagesObserved += messages.length;
+      inbound.lastUpsertAt = new Date().toISOString();
+      inbound.lastUpsertType = update.type || 'unspecified';
+      enqueueMessages(messages, update.type === 'append');
+    });
+    active.ev.on('messaging-history.set', update => enqueueMessages(update.messages, true, () => { rememberContacts(update.contacts); rememberGroups(update.chats); }));
     active.ev.on('groups.upsert', rows => rememberGroups(rows));
     active.ev.on('groups.update', rows => rememberGroups(rows));
     active.ev.on('chats.upsert', rows => rememberGroups(rows));
     active.ev.on('contacts.upsert', updates => event(() => rememberContacts(updates)));
     active.ev.on('contacts.update', updates => event(() => rememberContacts(updates)));
     active.ev.on('lid-mapping.update', ({ lid, pn }) => event(() => rememberContacts([{ id: pn, lid, phoneNumber: pn }])));
+    let snapshotStarted = false;
+    const restoreContactSnapshot = async () => {
+      const snapshot = store.read('contact-snapshot') || {};
+      if (!active.query || !b.extractSyncdPatches || (snapshot.completed && snapshot.addressBindingVersion === 1) || (snapshot.retryAt && Date.now() < snapshot.retryAt)) return;
+      snapshotStarted = true;
+      try {
+        const restored = [], diagnostics = [];
+        for (const collection of ['critical_unblock_low', 'critical_block', 'regular_low', 'regular', 'regular_high']) {
+          const rows = await readContactSnapshot(b, active, readAuth, collection);
+          restored.push(...rows); diagnostics.push(rows.diagnostics);
+          if (rows.length) break;
+        }
+        if (generation === socketGeneration && readySocket === active) {
+          rememberContacts(restored);
+          store.write('contact-snapshot', { completed: restored.length > 0, addressBindingVersion: 1, count: restored.length, diagnostics, retryAt: Date.now() + 3600000 });
+        }
+      } catch {
+        if (generation === socketGeneration) store.write('contact-snapshot', { retryAt: Date.now() + 3600000 });
+      }
+    };
     active.ev.on('connection.update', update => event(async () => {
       if (update.qr) await request('session', { state: 'qr', qr: update.qr });
       if (update.connection === 'open') {
@@ -254,23 +341,16 @@ async function run(options = {}) {
           status({ state: 'number_mismatch', whatsapp: 'disconnected' });
           return;
         }
-        if (connected?.ok === true) readySocket = active;
-        const snapshot = store.read('contact-snapshot') || {};
-        if (active.query && b.extractSyncdPatches && (!snapshot.completed || snapshot.addressBindingVersion !== 1) &&
-            (!snapshot.retryAt || Date.now() >= snapshot.retryAt)) {
-          try {
-            const restored = [], diagnostics = [];
-            for (const collection of ['critical_unblock_low', 'critical_block', 'regular_low', 'regular', 'regular_high']) {
-              const rows = await readContactSnapshot(b, active, readAuth, collection);
-              restored.push(...rows); diagnostics.push(rows.diagnostics);
-              if (rows.length) break;
-            }
-            if (generation === socketGeneration) { rememberContacts(restored); store.write('contact-snapshot', { completed: restored.length > 0, addressBindingVersion: 1, count: restored.length, diagnostics, retryAt: Date.now() + 3600000 }); }
-          } catch { store.write('contact-snapshot', { retryAt: Date.now() + 3600000 }); }
+        if (connected?.ok === true) {
+          readySocket = active;
+          openInbound();
+          if (!snapshotStarted) void restoreContactSnapshot();
         }
       }
       if (update.connection === 'close') {
+        openInbound();
         socket = undefined; readySocket = undefined; retryAt = Date.now() + 10000;
+        liveMessages.length = 0; historyMessages.length = 0; inbound.pendingBatches = 0;
         const code = update.lastDisconnect?.error?.output?.statusCode;
         if (code === 405) refreshWebVersionAt = Math.min(refreshWebVersionAt, Date.now() + 30_000);
         if (Number.isInteger(code)) console.error(`WhatsApp: conexión cerrada (${code})`);
@@ -283,7 +363,7 @@ async function run(options = {}) {
   while (!stopped) {
     try {
       const state = await request('heartbeat', { queuedMessages: (store.read('outbox-index') || []).length });
-      status({ state: state.configurationRequired ? 'configuration_required' : 'active', whatsapp: state.desired });
+      status({ state: state.configurationRequired ? 'configuration_required' : 'active', whatsapp: readySocket && readySocket === socket ? 'connected' : socket ? 'connecting' : state.desired === 'connected' ? 'reconnecting' : 'disconnected' });
       if (state.desired !== 'connected') {
         if (socket) { stopSocket(); await request('session', { state: 'disconnected' }); }
       } else if (!socket && Date.now() >= retryAt) await connect();
@@ -343,12 +423,13 @@ async function run(options = {}) {
     await pause((store.read('outbox-index') || []).length ? 250 : 5000);
   }
   await tail;
+  await (options.closeImageOcr || imageOcr.close)();
 }
 async function main() {
   const profile = process.argv[2], store = storage(profile);
   const transcription = require('./transcription.cjs').createLocalTranscriber(profile);
   const audioRecovery = { request: () => { throw new Error('whatsapp_not_connected'); } };
-  const local = await startLocal({ readAccount: () => store.read('account'), transcription, recoverAudio: messages => audioRecovery.request(messages) });
+  const local = await startLocal({ readAccount: () => store.read('account'), transcription, recoverAudio: messages => audioRecovery.request(messages), getRuntimeInfo: () => ({ version: BUILD_VERSION }) });
   try { await run({ profile, store, transcription, audioRecovery }); }
   finally { local.closeAllConnections(); await new Promise(resolve => local.close(resolve)); }
 }

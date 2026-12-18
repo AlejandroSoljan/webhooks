@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.305 | Fecha: 2026-10-22
+// Asisto | Version: 5.00.380 | Fecha: 2026-12-16
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -23,4 +23,8 @@ test('download consumer cancellation destroys upstream and patch is idempotent',
   output.destroy(); await new Promise(resolve => setImmediate(resolve));
   assert.equal(input.destroyed, true); assert.equal(patchSource(patched), patched);
   assert.throws(() => patchSource('unexpected upstream source'), /Unsupported/);
+});
+test('Baileys 7.2.3 upstream pipeline passes preflight without rewriting the library', () => {
+  const upstream = "import { pipeline, Readable, Transform } from 'stream';\nfunction download(fetched, output) { pipeline(fetched, output, () => {}); return output; }";
+  assert.equal(patchSource(upstream), upstream);
 });

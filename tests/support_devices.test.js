@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.364 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.378 | Fecha: 2026-12-16
 const { test, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
@@ -55,6 +55,22 @@ test('PC pairing requires explicit authenticated approval and returns no global 
   assert.equal((await call('/approve', { code: start.body.code }, userHeaders('b'))).status, 404);
   const doc = await db.collection('support_devices').findOne({ code: start.body.code });
   assert.equal(JSON.stringify(doc).includes(start.body.token), false);
+});
+test('desktop image ingestion stores bounded metadata and locally recognized text only', async () => {
+  const headers = await register('a');
+  await call('/heartbeat', {}, headers);
+  assert.deepEqual((await call('/session', { state:'connected', number:'5491111111111@s.whatsapp.net' }, headers)).body, { ok:true });
+  const text = '[Texto detectado localmente en la imagen]\nRevisar pedido 31';
+  assert.equal((await call('/messages', { messages:[{
+    id:'SYNTHETICIMAGE0001', jid:'123@lid', text, at:new Date(), fromMe:false,
+    image:{ mimetype:'image/jpeg', bytes:1024, hasCaption:false },
+  }] }, headers)).status, 200);
+  const row = await db.collection('support_messages').findOne({ tenantId:a.tenantId, userId:a.userId, id:'SYNTHETICIMAGE0001' });
+  assert.deepEqual(row.image, { mimetype:'image/jpeg', bytes:1024, hasCaption:false });
+  const payload = service.vault.open(row.payload, row._id);
+  assert.equal(payload.text, text);
+  assert.equal(JSON.stringify(row).includes('mediaKey'), false);
+  assert.equal(JSON.stringify(payload).includes('synthetic-media-key'), false);
 });
 test('approved Baileys token reaches the extension API without opening a web login', async () => {
   const headers = await register('a');

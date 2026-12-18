@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.366 | Fecha: 2026-12-15
+// Asisto | Version: 5.00.382 | Fecha: 2026-12-18
 const express = require('express');
 const crypto = require('node:crypto');
 const { ObjectId } = require('mongodb');
@@ -196,16 +196,31 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
     const audioJobs = audioIds.length ? await s.col('local_transcriptions').find({ ...scope, _id: { $in: audioIds } },
       { projection: { state: 1 } }).toArray() : [];
     const audioById = new Map(audioJobs.map(job => [job._id, job.state]));
-    const statusOfAudio = row => {
+    const audioPayloads = new Map();
+    const payloadOfAudio = row => {
       if (!row.audio || row.taskExcluded) return null;
+      if (audioPayloads.has(row._id)) return audioPayloads.get(row._id);
       try {
         const payload = s.vault.open(row.payload, row._id);
-        if (payload.transcribed) return 'transcribed';
-        if (!payload.raw) return 'missing';
-        const state = audioById.get(row._id);
-        return ['processing', 'failed'].includes(state) ? state : 'pending';
-      } catch { return 'failed'; }
+        audioPayloads.set(row._id, payload);
+        return payload;
+      } catch {
+        audioPayloads.set(row._id, null);
+        return null;
+      }
     };
+    const statusOfAudio = row => {
+      if (!row.audio || row.taskExcluded) return null;
+      const payload = payloadOfAudio(row);
+      if (!payload) return 'failed';
+      if (payload.transcribed) return 'transcribed';
+      if (!payload.raw) return 'missing';
+      const state = audioById.get(row._id);
+      return ['processing', 'failed'].includes(state) ? state : 'pending';
+    };
+    const transcriptQuery = typeof req.query.transcripts === 'string' && req.query.transcripts.length <= 20000 ? req.query.transcripts : '';
+    const transcriptIds = new Set(transcriptQuery.split(',')
+      .filter(value => /^(?:true|false)_[A-Za-z0-9]{10,128}$/.test(value)).slice(0, 120));
     const tasks = (await s.filterDraftChat(scope, drafts)).map(row => {
       const fields = s.vault.open(row.fields, row._id);
       const status = row.state === 'ignored' ? 'discarded' : (row.hubspot?.pendingFollowup || row.sourceChanged || row.reconciliationRequired) ? 'pending' : row.hubspot?.ticketId ? 'saved' : 'pending';
@@ -221,7 +236,12 @@ function createExtensionRouter({ getService, hubspotFactory = token => new HubSp
       const awaitingAnalysis = job && !row.taskExcluded && !assigned.length && s.liveEvidence(scope, row, session?.historyResumeAt) &&
         (!job.completedAt || row.receivedAt > job.completedAt);
       const analysis = awaitingAnalysis && ['pending', 'processing', 'failed'].includes(job.state) ? job.state : null;
-      return { jid: row.jid, waId: row.id, at: row.at, fromMe: !!row.fromMe, audio: !!row.audio, seconds: row.audio?.seconds || 0, queued: !!row.queued, analysis, audioStatus: statusOfAudio(row), assignments: assigned };
+      const fromMe = !!row.fromMe;
+      const transcriptKey = fromMe + '_' + row.id;
+      const payload = transcriptIds.has(transcriptKey) && row.audio && !row.taskExcluded ? payloadOfAudio(row) : null;
+      const localTranscript = payload?.transcribed === true && payload.transcriptionProvider === 'local' &&
+        typeof payload.text === 'string' ? payload.text.trim().slice(0, 12000) : '';
+      return { jid: row.jid, waId: row.id, at: row.at, fromMe, audio: !!row.audio, seconds: row.audio?.seconds || 0, queued: !!row.queued, analysis, audioStatus: statusOfAudio(row), ...(localTranscript ? { localTranscript } : {}), assignments: assigned };
     });
     return { jid, tasks: tasks.map(({ messageIds, ...task }) => task), messages };
   }));

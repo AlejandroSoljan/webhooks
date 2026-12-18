@@ -1,9 +1,9 @@
-// Asisto | Version: 5.00.369 | Fecha: 2026-12-15
+// Asisto | Version: 5.00.382 | Fecha: 2026-12-18
 (() => {
   let owner = '', confirmedOwnJid = '', timer, stopped = false, currentJid = '', currentName = '', taskData = { tasks: [], messages: [] }, anchorId = '';
   const addressBook = new Map(), selected = new Map(), controls = new Map();
   let addressBookReady = false;
-  let assignmentBusy = false, messageRequest = 0, tasksInFlight = null, indexInFlight = null, visibleCaptureTimer = null, visibleCaptureBusy = false, visibleCaptureRetryAt = 0;
+  let assignmentBusy = false, messageRequest = 0, tasksInFlight = null, indexInFlight = null, indexRetryTimer = null, indexRetryAttempt = 0, visibleCaptureTimer = null, visibleCaptureBusy = false, visibleCaptureRetryAt = 0;
   let pendingTaskFingerprint = null, lastConfirmed = null, contextEpoch = 0;
   const capturedVisibleMessages = new Set();
   const audioRecoveryAttempts = new Map();
@@ -161,7 +161,7 @@
   function renderMessageControls() {
     const assignments = new Map((taskData.messages || []).filter(row => row.jid === currentJid).map(row => [row.waId + ':' + row.fromMe, row])), nodes = contextMatches() ? messageNodes() : [], visible = new Set();
     const main = document.querySelector('#main');
-    if (taskData.excluded) { selected.clear(); for (const control of controls.values()) control.holder.remove(); controls.clear(); document.querySelector('.asisto-message-toolbar')?.remove(); return; }
+    if (taskData.excluded) { selected.clear(); for (const control of controls.values()) control.holder.remove(); controls.clear(); document.querySelectorAll('.asisto-audio-transcript').forEach(node => node.remove()); document.querySelector('.asisto-message-toolbar')?.remove(); return; }
     for (const node of nodes) {
       const id = node.dataset.asistoMessageId, key = parseMessageKey(id), row = assignments.get(key.id + ':' + key.fromMe); visible.add(id);
       improveSelection(node, id);
@@ -176,6 +176,7 @@
       // Reattach cached controls instead of keeping invisible detached inputs.
       if (main && holder.parentElement !== main) main.append(holder);
       const rowAssignments = row?.assignments || [];
+      renderLocalTranscript(node, key, row);
       const analysis = row && Object.hasOwn(row, 'analysis') ? row.analysis : row?.queued === true ? 'pending' : null;
       const audio = row?.audioStatus;
       const needsAudio = !rowAssignments.length && (['pending', 'processing'].includes(audio) ||
@@ -201,10 +202,29 @@
       control.badges = badges; }
     }
     for (const [id, control] of controls) if (!visible.has(id)) { control.holder.remove(); controls.delete(id); }
+    for (const transcript of document.querySelectorAll('#main .asisto-audio-transcript')) {
+      if (!visible.has(transcript.dataset.asistoMessageId || '')) transcript.remove();
+    }
     positionControls();
     if (selected.size && !document.querySelector('.asisto-message-toolbar')) renderToolbar(nodes);
     if (!selected.size) document.querySelector('.asisto-message-toolbar')?.remove();
     return nodes;
+  }
+  function renderLocalTranscript(node, key, row) {
+    const existing = node.querySelector('.asisto-audio-transcript');
+    const transcript = row?.jid === currentJid && row.audio === true && row.audioStatus === 'transcribed' &&
+      typeof row.localTranscript === 'string' ? row.localTranscript.trim() : '';
+    if (!transcript) { existing?.remove(); return; }
+    const bubble = node.querySelector('[data-testid="msg-container"]') ||
+      node.querySelector('.message-in > div, .message-out > div') ||
+      node.querySelector('.message-in, .message-out') || node;
+    const label = existing || document.createElement('div');
+    label.className = 'asisto-audio-transcript';
+    label.dataset.asistoOwned = '1';
+    label.dataset.asistoMessageId = key.sourceKey;
+    label.setAttribute('aria-label', 'Transcripción del audio');
+    label.textContent = transcript;
+    if (!existing) bubble.append(label);
   }
   function positionControls() {
     const top = document.querySelector('#main')?.getBoundingClientRect().top || 0;
@@ -275,7 +295,9 @@
     if (!contextMatches()) return;
     if (!force && tasksInFlight?.jid === currentJid) return tasksInFlight.promise;
     const requestedJid = currentJid, generation = ++messageRequest;
-    const request = { jid: requestedJid, owner, contextEpoch };
+    const transcriptMessages = messageNodes().map(node => parseMessageKey(node.dataset.asistoMessageId))
+      .filter(key => key?.sourceJid === requestedJid).map(key => `${key.fromMe}_${key.id}`);
+    const request = { jid: requestedJid, owner, contextEpoch, transcriptMessages };
     request.promise = (async () => {
       const response = await chrome.runtime.sendMessage({ action: 'MESSAGES', ...request });
       if (response?.data?.jid !== requestedJid || !Array.isArray(response.data.tasks) || generation !== messageRequest || !contextMatches(request)) return;
@@ -388,7 +410,7 @@
       labels.find(node => !placeholder(node.textContent) && !placeholder(node.getAttribute('title'))) || null;
   }
   const labelText = label => label?.textContent.trim() || label?.getAttribute('title') || '';
-  const normalizeName = name => name.normalize('NFKC').toLocaleLowerCase().replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]/gu, '').replace(/\s+/g, ' ').trim();
+  const normalizeName = name => name.normalize('NFKC').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase().replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]/gu, '').replace(/\s+/g, ' ').trim();
   function directIdentity(target) {
     if (!target) return '';
     const explicit = normalizeJid(target.getAttribute('data-id')) || normalizeJid(target.getAttribute('data-jid'));
@@ -402,17 +424,22 @@
     const header = document.querySelector('#main header'), name = labelText(contactLabel(header));
     if (!header || !name) return { jid: '', name };
     const bare = bareRows();
-    if (bare.length && !sameRows(keySnapshot, bare)) return { jid: '', name };
-    const aliases = bare.length ? keySnapshot.aliases : null;
+    const keySnapshotMatches = bare.length > 0 && sameRows(keySnapshot, bare);
+    const aliases = keySnapshotMatches ? keySnapshot.aliases : null;
     const sameAddress = (a, b) => !!b && (a === b || aliases?.get(a) === b);
     const rows = keyedRows();
-    if (bare.length && !rows.length) return { jid: '', name };
     const actualIds = [...new Set(rows.map(row => row.sourceJid))];
     const selectedRows = [...document.querySelectorAll('#pane-side [aria-selected="true"], #pane-side [aria-current="true"], #pane-side [aria-current="page"]')];
     const selected = selectedRows.map(target => ({ name: labelText(contactLabel(target)), jid: directIdentity(target) }));
     if (selected.some(row => row.name && normalizeName(row.name) !== normalizeName(name))) return { jid: '', name };
     const evidence = [directIdentity(header), ...selected.filter(row => row.name).map(row => row.jid)].filter(Boolean);
-    const jid = actualIds[0] || evidence[0] || '';
+    // An unopened/just-opened WhatsApp chat can have no keyed messages or
+    // exposed JID yet. Reuse the same unique directory-to-task match as the
+    // sidebar badge only when the selected row and header agree by name.
+    const selectedNameMatchesHeader = selected.some(row => row.name && normalizeName(row.name) === normalizeName(name));
+    const directoryMatch = !actualIds.length && !evidence.length && selectedNameMatchesHeader && addressBookReady
+      ? AsistoMatch.matchNamedContact(chatIndex, [...addressBook.values()], { name }) : null;
+    const jid = actualIds[0] || evidence[0] || directoryMatch?.jid || '';
     if (!jid || evidence.some(id => !sameAddress(jid, id)) || actualIds.some(id => !sameAddress(jid, id))) return { jid: '', name };
     const named = addressBookReady ? [...addressBook.values()].filter(contact => normalizeName(contact.name) === normalizeName(name)) : [];
     const known = AsistoMatch.matchContact(knownContacts, { name });
@@ -509,6 +536,17 @@
     });
     if (relevant) scheduleUpdate();
   });
+  function retryIndexSoon() {
+    if (indexRetryTimer || stopped || document.visibilityState === 'hidden') return;
+    const delays = [1000, 2000, 4000, 8000, 15000];
+    if (indexRetryAttempt >= delays.length) return;
+    const delay = delays[indexRetryAttempt];
+    indexRetryAttempt++;
+    indexRetryTimer = setTimeout(() => {
+      indexRetryTimer = null;
+      if (!stopped && document.visibilityState !== 'hidden') refresh();
+    }, delay);
+  }
   function refresh() {
     if (indexInFlight) return indexInFlight;
     indexInFlight = (async () => {
@@ -526,7 +564,14 @@
         confirmedOwnJid = nextOwnJid;
         chatIndex = AsistoMatch.indexContacts(owner ? result?.data?.chats || [] : []);
         knownContacts = AsistoMatch.indexContacts(owner ? result?.data?.knownChats || [] : []);
-      } catch { if (!chrome.runtime?.id) stopped = true; }
+        if (owner) {
+          indexRetryAttempt = 0;
+          clearTimeout(indexRetryTimer); indexRetryTimer = null;
+        } else retryIndexSoon();
+      } catch {
+        if (!chrome.runtime?.id) stopped = true;
+        else retryIndexSoon();
+      }
       update();
     })().finally(() => { indexInFlight = null; });
     return indexInFlight;

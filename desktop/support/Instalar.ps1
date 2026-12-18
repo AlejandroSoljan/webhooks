@@ -1,10 +1,45 @@
-# Asisto | Version: 5.00.363 | Fecha: 2026-12-14
+# Asisto | Version: 5.00.380 | Fecha: 2026-12-16
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'AsistoSupport'
-$release = Join-Path $root 'app-5.00.363'
+$releaseInfoFile = Join-Path $PSScriptRoot 'ASISTO_VERSION.json'
+$extensionSource = Join-Path $PSScriptRoot 'Extension'
+$extensionManifestFile = Join-Path $extensionSource 'manifest.json'
+if (-not (Test-Path -LiteralPath $releaseInfoFile -PathType Leaf)) { throw 'El paquete esta incompleto: falta ASISTO_VERSION.json.' }
+if (-not (Test-Path -LiteralPath $extensionManifestFile -PathType Leaf)) { throw 'El paquete esta incompleto: falta la extension de Asisto.' }
+$releaseInfo = Get-Content -LiteralPath $releaseInfoFile -Raw | ConvertFrom-Json
+$releaseVersion = [string]$releaseInfo.version
+$extensionManifest = Get-Content -LiteralPath $extensionManifestFile -Raw | ConvertFrom-Json
+$extensionVersion = [string]$extensionManifest.version
+if ($releaseVersion -notmatch '^\d+\.\d+\.\d+$' -or $extensionManifest.manifest_version -ne 3 -or $extensionVersion -notmatch '^\d+\.\d+\.\d+$') {
+  throw 'El paquete tiene versiones o manifiestos invalidos.'
+}
+$requiredExtensionFiles = @('background.js','contacts-main.js','content.css','content.js','hubspot-ui.js','manager-logo.png','matcher.js','pairing-domain.css','pairing-domain.js','panel.css','panel.html','panel.js')
+foreach ($name in $requiredExtensionFiles) {
+  if (-not (Test-Path -LiteralPath (Join-Path $extensionSource $name) -PathType Leaf)) { throw "La extension del paquete esta incompleta: falta $name." }
+}
+$release = Join-Path $root ("app-{0}" -f $releaseVersion)
 $arch = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
 $runtime = Join-Path $root "node-v24.12.0-win-$arch"
 $node = Join-Path $runtime 'node.exe'
+Write-Host "Paquete Asisto $releaseVersion con extension $extensionVersion."
+$profilesDirectory = Join-Path $root 'profiles'
+$existingProfiles = @(Get-ChildItem -LiteralPath $profilesDirectory -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^[a-fA-F0-9-]{36}$' })
+$existingTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
+  if ($_.TaskName -notmatch '^AsistoSupport-[a-fA-F0-9-]{36}$') { return $false }
+  @($_.Actions | Where-Object {
+    ($_.Arguments -and $_.Arguments.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+    ($_.Execute -and $_.Execute.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+  }).Count -gt 0
+})
+if ($existingProfiles.Count -eq 1 -and $existingTasks.Count -eq 1 -and
+    $existingTasks[0].TaskName -eq ('AsistoSupport-' + $existingProfiles[0].Name)) {
+  Write-Host 'Se detecto una instalacion existente. Se ejecutara Actualizar.ps1 para conservar el perfil y la vinculacion.'
+  & (Join-Path $PSScriptRoot 'Actualizar.ps1')
+  return
+}
+if ($existingProfiles.Count -ne 0 -or $existingTasks.Count -ne 0) {
+  throw 'Se encontro una instalacion parcial o mas de un perfil. No se modifico ningun perfil; usa Actualizar.cmd con la instalacion correspondiente.'
+}
 New-Item -ItemType Directory -Path $root -Force | Out-Null
 Write-Host 'Preparando Asisto en esta PC...'
 if (-not (Test-Path -LiteralPath $node)) {
@@ -16,18 +51,23 @@ if (-not (Test-Path -LiteralPath $node)) {
   Remove-Item -LiteralPath $zip
 }
 New-Item -ItemType Directory -Path $release -Force | Out-Null
-foreach ($name in @('agent.cjs','transcription.cjs','transcribe.py','transcription-assets.json','media-stream-patch.cjs','local.cjs','storage.cjs','protect.ps1','run.ps1','startup.ps1','package.json','package-lock.json')) {
+foreach ($name in @('agent.cjs','image-ocr.cjs','transcription.cjs','transcribe.py','transcription-assets.json','media-stream-patch.cjs','local.cjs','storage.cjs','protect.ps1','run.ps1','startup.ps1','ASISTO_VERSION.json','package.json','package-lock.json')) {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $release $name) -Force
+}
+$ocrRelease = Join-Path $release 'ocr'
+New-Item -ItemType Directory -Path $ocrRelease -Force | Out-Null
+foreach ($name in @('index.cjs','package.json','package-lock.json')) {
+  Copy-Item -LiteralPath (Join-Path (Join-Path $PSScriptRoot 'ocr') $name) -Destination (Join-Path $ocrRelease $name) -Force
 }
 $env:PATH = "$runtime;$env:PATH"
 Push-Location $release
 try {
   & $node (Join-Path $runtime 'node_modules/npm/bin/npm-cli.js') ci --omit=dev --ignore-scripts
   if ($LASTEXITCODE -ne 0) { throw 'No se pudieron instalar los componentes de WhatsApp.' }
+  & $node (Join-Path $runtime 'node_modules/npm/bin/npm-cli.js') ci --prefix $ocrRelease --omit=dev --ignore-scripts
+  if ($LASTEXITCODE -ne 0) { throw 'No se pudieron instalar los componentes locales de lectura de imagen.' }
 } finally { Pop-Location }
-$existing = @(Get-ChildItem -LiteralPath (Join-Path $root 'profiles') -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^[a-fA-F0-9-]{36}$' })
-if ($existing.Count -gt 1) { throw 'Hay varios perfiles instalados. Actualiza el perfil correspondiente antes de continuar.' }
-$profileId = if ($existing.Count -eq 1) { $existing[0].Name } else { [Guid]::NewGuid().ToString() }
+$profileId = [Guid]::NewGuid().ToString()
 $profile = Join-Path (Join-Path $root 'profiles') $profileId
 New-Item -ItemType Directory -Path $profile -Force | Out-Null
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value

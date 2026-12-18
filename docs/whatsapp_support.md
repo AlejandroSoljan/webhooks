@@ -1,5 +1,25 @@
-<!-- Asisto | Version: 5.00.364 | Fecha: 2026-12-14 -->
+<!-- Asisto | Version: 5.00.382 | Fecha: 2026-12-18 -->
 # Tickets desde WhatsApp: agente personal en cada PC
+
+## Transcripción local en el mensaje de audio (5.00.382 / extensión 1.0.102)
+
+Al terminar una transcripción local, la respuesta `GET /api/support/extension/messages` incluye `localTranscript` sólo para IDs visibles que pidió la extensión, hasta 120 por consulta. La clave combina la dirección y el ID de WhatsApp; el backend la contrasta con los mensajes verificados del JID solicitado y sólo entrega texto cifrado originalmente con proveedor `local`. No devuelve texto de transcripciones de API, de otros chats ni de mensajes excluidos. El contenido se limita a 12.000 caracteres por audio.
+
+La extensión agrega ese texto debajo del reproductor, dentro de la burbuja del mismo mensaje. No muestra la leyenda “transcripción procesada en esta PC”, no altera el mensaje de WhatsApp y no cambia la tarea, su estado ni su asignación. Al cambiar de conversación se limpian los textos que no pertenecen al chat activo.
+
+## Versiones visibles y estado de línea (5.00.382 / extensión 1.0.102)
+
+El pie del panel informa la versión real de la extensión cargada y la del `agent.cjs` que responde desde esta PC. La extensión consulta `GET http://127.0.0.1:17658/runtime-info` cada 30 segundos sólo mientras está visible. La ruta local acepta únicamente el origen de la extensión, exige el agente aprobado y devuelve únicamente el nombre fijo del script y la versión embebida en el código que está ejecutándose. La solicitud incluye el ID de extensión para CORS local de Edge. Si el agente anterior no reconoce la consulta o no responde, el pie lo señala en vez de asumir la versión instalada.
+
+Cuando no se pueda confirmar la línea propia de WhatsApp, el panel conserva el estado de conexión autenticada de Asisto y oculta el índice de tareas de esa pestaña. Indica que hay que recargar WhatsApp Web para cargar los scripts actuales; no muestra ni asigna tareas hasta confirmar la línea autorizada.
+
+## Recepción Baileys 5.00.379
+
+5.00.378 fijaba Baileys `7.0.0-rc14` y procesaba `messages.upsert`, el historial y la restauración de agenda en una cadena serial. Una restauración de estado de WhatsApp podía tardar varios minutos y dejar los mensajes nuevos esperando aunque el socket figurara abierto. 5.00.379 separa los mensajes de la cadena de conexión, procesa tandas en vivo antes que el historial y restaura los contactos en segundo plano. La cola retiene el JID original de cada mensaje y descarta el trabajo pendiente si cambia la generación de la sesión.
+
+El paquete actualiza Baileys a `7.2.3`. La migración usa `AppStateSyncKeyData.create()` (la API que reemplaza `fromObject()` en Baileys 7), y el almacén local acepta los nuevos tipos de claves sin cambiar la vinculación cifrada. Esta versión incorpora arreglos de recepción de mensajes, del primer sync y de conexiones muertas. El archivo local `status.json` registra cantidad y hora de eventos entrantes, tandas observadas/procesadas y estado real del socket; nunca guarda el contenido del mensaje.
+
+La suite simulada prueba que un mensaje entrante de dos JID distintos se entrega antes de que termine una restauración de agenda lenta y conserva cada JID. Antes de retirar la pausa de producción, el candidato se debe instalar en una sesión vinculada y probar con mensajes reales en los chats acordados, comprobar el número propio y observar la recepción `messages.upsert` en `status.json`. Un socket abierto o una prueba simulada no reemplaza ese piloto.
 
 El agente de Windows consulta la versión vigente de WhatsApp Web antes de abrir una conexión y la conserva durante una hora. Una respuesta 405 adelanta la próxima consulta. Si falla la consulta, usa la última versión obtenida en el proceso o el valor incluido en Baileys. El registro local conserva el código numérico de cierre de WhatsApp. Una instalación nueva abre el panel de sesiones con el código de autorización de esa PC.
 
@@ -19,7 +39,7 @@ El análisis, el panel y los envíos verifican la procedencia de los mensajes de
 
 ### Contención de cruces de conversación
 
-La contención temporal en Nginx usa `/etc/nginx/conf.d/asisto-chat-integrity-hold.conf` y la condición `asisto_chat_integrity_hold` en los dos sitios HTTPS. Los respaldos de los sitios están en `/var/backups/asisto-chat-integrity-*`. La medida pausa las rutas de tareas de la extensión y la web, incluidas asignaciones y salidas a HubSpot y correo. El canal del agente `/api/support/device/messages` sigue autenticando y recibiendo mensajes.
+La contención temporal en Nginx usa `/etc/nginx/conf.d/asisto-chat-integrity-hold.conf` y la condición `asisto_chat_integrity_hold` en los dos sitios HTTPS. El mapa usa método y URI: deja pasar las lecturas y la captura acotada de mensajes con identidad verificada (`POST /api/support/extension/messages/keys` y `/messages/visible`), bloquea cambios de tareas y envíos externos con HTTP 503, y conserva las rutas del dispositivo Baileys. Los respaldos están en `/var/backups/asisto-chat-integrity-*`. Para retirarla, quitar la condición de ambos sitios y apartar el mapa; ejecutar `nginx -t`, recargar Nginx y confirmar que las rutas ya no devuelvan 503 en ambos dominios.
 
 El retiro requiere validar el candidato sobre la evidencia real retenida y cambiar en una sesión de prueba entre dos chats con ventanas de mensajes superpuestas. La prueba incluye dos líneas de WhatsApp y verifica que una sesión abierta de una línea diferente quede bloqueada. Después de confirmar ese recorrido, retirar la condición de ambos sitios y el archivo de contención, ejecutar `nginx -t`, recargar Nginx y verificar los dos dominios y la recepción por Baileys.
 
@@ -242,6 +262,34 @@ Disponible para todos los usuarios habilitados de Tickets WhatsApp con conexión
 La ficha muestra el valor exacto `tipo_cliente`: Abonado verde, No Abonado rojo; Abonado (consulta), Baja, ¡¡Consultar!! y demás valores quedan explícitos y neutrales. Ausencia de valor es Sin dato, nunca No Abonado. Detalle desplegable y enlace al portal configurado. Lectura sin IA, sin modificar empresas ni tareas; errores no bloquean edición ni publicación. Caché del panel aislada por dueño, máximo 30 entradas y 2 minutos, con promesas compartidas. Cambio de contacto invalida respuestas en vuelo; editar nombre de empresa oculta información anterior hasta seleccionar una asociación verificada. No se reemplazan campos del editor por la respuesta.
 
 Distribución: carpeta habitual Z: y `static/downloads/AsistoChrome-1.0.54.zip`. Guardar ediciones y terminar selecciones antes de recargar extensión/WhatsApp; no desinstalar ni borrar sesiones. Pruebas API de categorías/aliases/aislamiento y DOM de carreras, caché, texto seguro y preservación de edición.
+
+## Identidad con diferencias de tildes (extensión 1.0.99)
+
+La extensión normaliza nombres de WhatsApp y del índice de tareas sin distinguir tildes. Sólo acepta un resultado único entre la agenda completa y los JID con tareas; si varios contactos coinciden, mantiene el bloqueo para no mezclar conversaciones. No reanaliza mensajes ni cambia tareas, exclusiones o tickets. El ZIP de candidato es `AsistoChrome-1.0.99.zip`; el instalador anterior 5.00.378 aún contiene la extensión 1.0.98. El nuevo instalador 5.00.379 incorpora la extensión 1.0.99.
+
+## Recuperación de Mirko y OCR local de imágenes (5.00.378 / extensión 1.0.98)
+
+Un chat podía quedar en “Esperamos que WhatsApp confirme la conversación” aun con la fila activa y el encabezado coincidiendo, porque las filas de mensajes tenían IDs opacos y el servidor no había devuelto sus claves. La extensión ahora permite la ruta de directorio/índice únicamente si hay una identidad única y ningún JID explícito contradictorio. Los nombres repetidos continúan bloqueados. Esto atiende el patrón observado en Mirko Cubells; las tareas sólo aparecerán si su evidencia ya fue recibida y analizada por Asisto.
+
+El agente Windows captura imágenes incluso sin pie. Hace OCR en español en la PC usando Tesseract.js y el modelo `spa` local, descargando imágenes de WhatsApp sólo mediante Baileys y limitándolas a 8 MB. Envía al backend texto OCR acotado junto con el pie; nunca envía bytes de imagen, `mediaKey` ni `directPath`. Si identifica texto de TeamViewer/AnyDesk, contraseñas, códigos de acceso o una secuencia probable de tarjeta, descarta todo el OCR de esa imagen para evitar que un dato sensible cercano se envíe. El filtro es heurístico; el texto impreso inusual puede no detectarse. El OCR es local; no lee escritura manual ni interpreta objetos/dibujos. Si falla, queda el marcador de imagen y se mantienen las demás tareas/audio. Las pruebas usan una imagen de texto sintética, nunca mensajes de clientes.
+
+La actualización agrega el runtime/modelo OCR con lockfile separado, valida su instalación antes de reiniciar y mantiene el perfil, el estado de vinculación, la cola y las exclusiones. No cambia el dominio, la línea conectada, HubSpot ni la pausa de producción.
+
+## Chat activo sin JID expuesto (5.00.377 / extensión 1.0.97)
+
+Cuando WhatsApp muestra la marca automática de una conversación pero todavía no expone IDs en el encabezado, renglón seleccionado o mensajes, el panel podía quedarse esperando confirmación. Ahora puede usar el mismo emparejamiento único de agenda completa y JID con tareas que originó la marca, sólo si el renglón activo y el encabezado tienen el mismo nombre y no hay otra evidencia que contradiga el JID. Los nombres duplicados y los IDs en conflicto siguen sin autorizar el contexto. Regresión DOM para Pettarin Vacarini Alfredo sin IDs de mensaje visibles; tareas y datos no cambian.
+
+## Paquete actual: instalador Windows y extensión 1.0.99 (5.00.380)
+
+AsistoTareas-5.00.380.zip sirve para clientes existentes y equipos nuevos. Detecté que el actualizador anterior copiaba el agente y OCR, pero dejaba intacto `node_modules` del worker; por eso una PC podía conservar Baileys 7.0.0-rc14 aunque la carpeta del ZIP dijera 5.00.379. El nuevo actualizador instala primero Baileys y OCR en una carpeta temporal, verifica el Baileys exacto del lockfile, guarda código y dependencias anteriores, detiene el supervisor y el worker del perfil y reinicia el agente. Solo confirma éxito cuando el latido informa 5.00.380, Baileys conectado y WhatsApp conectado; ante un fallo restaura código y dependencias anteriores. Perfil, vinculación, tareas y cola permanecen en su carpeta. Una PC nueva instala las dependencias desde los lockfiles y crea un perfil protegido. El paquete conserva la extensión 1.0.99 y no incluye secretos ni `node_modules`. Tras la actualización hay que recargar Asisto en Edge y WhatsApp Web.
+
+Piloto real local ALSO, 2026-12-16: agente 5.00.380 y Baileys 7.2.3 activos. La reconexión recuperó 6 mensajes del día de Yoana Venanfor (5 audios) y 7 de Hernán Pérez - Transporte Canals (3 audios). Asisto creó borradores pendientes con 2 y 5 mensajes respectivamente; todos los mensajes asignados coinciden con el JID de su borrador y no tienen retención por identidad. Se recibió además un evento `notify` en vivo, se guardó como no histórico y se vació la bandeja local. La vista del panel Edge y la alternancia rápida entre conversaciones quedaron pendientes de validación visual; no se levantó la pausa de las rutas de tareas.
+
+## Marcas automáticas y búsqueda de empresas (5.00.375 / extensión 1.0.96)
+
+El piloto real de 1.0.95 mostró la falla: el módulo WAWebChatCollection no está disponible en esta sesión, así que Conrado recibía la marca sólo mientras estaba seleccionado y la perdía al cambiar a Vane. La extensión ahora lee los registros `contact` y `chat` de IndexedDB `model-storage`, los combina por alias verificado y toma nombres de chats directos y grupos. Espera hasta encontrar registros completos y reintenta mientras WhatsApp inicializa su agenda; una lectura vacía no se considera completa. Las marcas siguen ligadas al JID y los nombres duplicados se rechazan. La búsqueda de empresa sigue consultando HubSpot mientras se escribe y muestra opciones con nombre y dominio; la verificación de la línea autorizada de ALSO no cambia.
+
+Validación del candidato: 96/96 pruebas de extensión/DOM. En la sesión real de Edge se reprodujo el defecto de 1.0.95; luego el usuario confirmó que 1.0.96 ya muestra las tareas en la sesión vinculada. No se publicó a producción ni se retiró la pausa.
 
 ## Marcas de tareas en toda la lista de chats (5.00.369 / extensión 1.0.90)
 

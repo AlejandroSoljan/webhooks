@@ -1,4 +1,4 @@
-// Asisto | Version: 5.00.365 | Fecha: 2026-12-14
+// Asisto | Version: 5.00.382 | Fecha: 2026-12-18
 const http = require('node:http');
 const ORIGIN = 'https://asistobot.com.ar';
 const EXTENSION_ORIGIN = 'chrome-extension://mhdkipfdcoobcghfoklghmpfgkcbbaop';
@@ -21,14 +21,15 @@ function validRecoveryMessage(row, now) {
   return !group || row.fromMe || !!row.participant;
 }
 
-async function startLocal({ readAccount, transcription, recoverAudio, port = 17658 }) {
+async function startLocal({ readAccount, transcription, recoverAudio, getRuntimeInfo, port = 17658 }) {
   const requestedAudio = new Map();
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const deny = status => { res.writeHead(status); res.end(); };
     const origin = req.headers.origin;
     const recoveryRequest = req.url === '/recover-audio';
-    const extensionRequest = (req.url === '/extension-session' || req.url === '/transcription' || recoveryRequest) && (origin === EXTENSION_ORIGIN || (!origin && req.headers['x-asisto-extension-id'] === EXTENSION_ORIGIN.slice('chrome-extension://'.length)));
+    const runtimeInfoRequest = req.url === '/runtime-info';
+    const extensionRequest = (req.url === '/extension-session' || req.url === '/transcription' || recoveryRequest || runtimeInfoRequest) && (origin === EXTENSION_ORIGIN || (!origin && req.headers['x-asisto-extension-id'] === EXTENSION_ORIGIN.slice('chrome-extension://'.length)));
     const pairingRequest = req.url === '/pairing' && origin === ORIGIN;
     if ((!extensionRequest && !pairingRequest) || req.headers.host !== `127.0.0.1:${server.address().port}`) return deny(403);
     res.setHeader('Access-Control-Allow-Origin', origin || EXTENSION_ORIGIN);
@@ -46,6 +47,11 @@ async function startLocal({ readAccount, transcription, recoverAudio, port = 176
       if (extensionRequest) {
         if (!account?.approved || !/^[A-Za-z0-9_-]{43}$/.test(account.token || '')) return deny(401);
         res.setHeader('Content-Type', 'application/json');
+        if (runtimeInfoRequest) {
+          const info = getRuntimeInfo?.() || {};
+          const version = /^\d+\.\d+\.\d+$/.test(info.version || '') ? info.version : null;
+          return res.end(JSON.stringify({ script: 'agent.cjs', version }));
+        }
         if (recoveryRequest) {
           if (!recoverAudio || req.method !== 'POST') return deny(404);
           if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return deny(415);
