@@ -92,6 +92,7 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `MECAN_MAIL_PASSWORD` | [mecan_accounts.js:10](../../mecan_accounts.js#L10) |
 | `MECAN_MAIL_PORT` | [mecan_accounts.js:10](../../mecan_accounts.js#L10) |
 | `MECAN_MAIL_USER` | [mecan_accounts.js:10](../../mecan_accounts.js#L10) |
+| `MECAN_WHATSAPP_VERIFY_ENABLED` | [mecan_accounts.js:11](../../mecan_accounts.js#L11) |
 | `MIN_LEASE_MS` | [app_asisto_ws.js:172](../../app_asisto_ws.js#L172) |
 | `MONGO_DB` | [app_asisto_ws.js:60](../../app_asisto_ws.js#L60) |
 | `MONGO_URI` | [app_asisto_ws.js:54](../../app_asisto_ws.js#L54); [src/script/migrate_products_tenant.js:6](../../src/script/migrate_products_tenant.js#L6) |
