@@ -35,7 +35,10 @@ test('Mecan registration verifies the phone through the mocked MSM sender before
   const db = client.db('Cluster0');
   let delivered = null;
   const app = express();
-  mountMecanAccounts(app, { getDb: async () => db, sendWhatsApp: async (...args) => { delivered = args; } });
+  mountMecanAccounts(app, { getDb: async () => db, sendWhatsApp: async (...args) => {
+    if (args[0] === '+5491100000000') throw Error('offline');
+    delivered = args;
+  } });
   server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}/api/mecan-account`;
@@ -48,8 +51,7 @@ test('Mecan registration verifies the phone through the mocked MSM sender before
   assert.match(delivered[1], /^\d{6}$/);
   assert.equal(await db.collection('mecan_accounts').countDocuments(), 0);
   const invalid = await fetch(`${base}/verify`, { method: 'POST', headers, body: JSON.stringify({ challenge: challenge.challenge, code: '000000' }) });
-  if (delivered[1] === '000000') assert.equal(invalid.status, 200);
-  else assert.equal(invalid.status, 400);
+  assert.equal(invalid.status, 400);
   const verified = await fetch(`${base}/verify`, { method: 'POST', headers, body: JSON.stringify({ challenge: challenge.challenge, code: delivered[1] }) });
   assert.equal(verified.status, 200);
   const result = await verified.json();
@@ -59,4 +61,21 @@ test('Mecan registration verifies the phone through the mocked MSM sender before
   assert.equal(await db.collection('mecan_accounts').countDocuments(), 1);
   const replay = await fetch(`${base}/verify`, { method: 'POST', headers, body: JSON.stringify({ challenge: challenge.challenge, code: delivered[1] }) });
   assert.equal(replay.status, 400);
+  const post = (path,body) => fetch(base + '/' + path, { method:'POST', headers, body:JSON.stringify(body) });
+  const register = (phone) => post('register', {
+    name:'Test', phone, email:phone+'@example.test', password:'synthetic-pass', privacyAccepted:true,
+  });
+  const offline = await register('1100000000');
+  assert.equal(offline.status,503);
+  assert.equal(await db.collection('mecan_account_challenges').countDocuments({ phone:'+5491100000000' }),0);
+  const limited = await (await register('1100000001')).json();
+  const code = delivered[1];
+  for (let i=0;i<5;i++) {
+    assert.equal((await post('verify',{challenge:limited.challenge,code:'000000'})).status,400);
+  }
+  assert.equal((await post('verify',{challenge:limited.challenge,code})).status,400);
+  const expired = await (await register('1100000002')).json();
+  await db.collection('mecan_account_challenges').updateOne({ phone:'+5491100000002' },{ $set:{ expiresAt:new Date(0) } });
+  assert.equal((await post('verify',{challenge:expired.challenge,code:delivered[1]})).status,400);
+  assert.equal(await db.collection('mecan_accounts').countDocuments(),1);
 });

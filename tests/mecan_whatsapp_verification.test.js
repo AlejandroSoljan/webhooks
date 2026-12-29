@@ -1,58 +1,61 @@
 'use strict';
-
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createMecanWhatsAppSender, normalizeRecipient, senderNumber } = require('../mecan_whatsapp_verification');
+const { isPrivateNotice, protectAgentLog } = require('../msm_wweb');
 
-test('only accepts international WhatsApp numbers and removes formatting', () => {
-  assert.equal(normalizeRecipient('+54 9 (3462) 123-456'), '5493462123456');
-  assert.equal(normalizeRecipient('5493462123456'), '');
+test('normalizes Argentine mobile numbers and rejects ambiguous recipients', () => {
+  for (const phone of ['+54 9 (3462) 123-456', '3462 123456', '5493462123456', '+54 3462 123456']) {
+    assert.equal(normalizeRecipient(phone), '5493462123456');
+  }
+  for (const phone of ['+54', '123abc4567890', '0123456789', '+54 9 11 123', '']) assert.equal(normalizeRecipient(phone), '');
   assert.equal(normalizeRecipient('+1 202 555 0142'), '12025550142');
-});
-
-test('sender number understands the WWeb channel representation', () => {
   assert.equal(senderNumber({ displayPhoneNumber: 'wweb:MSM:+54 9 11 1234-5678' }), '5491112345678');
-  assert.equal(senderNumber({ phoneNumberId: 'wweb:MSM:5491112345678' }), '5491112345678');
-  assert.equal(senderNumber({}), '');
+  assert.equal(senderNumber({ phoneNumberId: 'wweb:OTHER:5491112345678' }), '');
 });
 
-test('queues only to the MSM WhatsApp Web channel with an expiry for the code-bearing action', async () => {
+function fixture({ databaseName='Cluster0', state='ready', paused=false, override={} } = {}) {
+  const now = new Date('2026-12-06T12:00:00Z');
   const actions = [];
-  let collectionName = '';
-  const db = { databaseName: 'Cluster0', collection(name) { collectionName = name; return {
-    createIndex: async (keys, options) => { assert.deepEqual(keys, { expiresAt: 1 }); assert.equal(options.expireAfterSeconds, 0); },
-    insertOne: async doc => actions.push(doc),
-  }; } };
-  const now = new Date('2026-12-06T12:00:00.000Z');
+  const db = { databaseName, collection(name) {
+    if (name === 'wa_locks') return { findOne: async query => {
+      assert.equal(query._id, 'MSM:5491112345678');
+      return { state, lastSeenAt: now };
+    } };
+    if (name === 'wa_wweb_policies') return { findOne: async () => ({ paused }) };
+    assert.equal(name, 'wa_wweb_actions');
+    return { createIndex: async () => {}, insertOne: async doc => actions.push(doc) };
+  } };
   const send = createMecanWhatsAppSender({
-    getDb: async () => db,
-    getRuntimeByTenantId: async tenant => { assert.equal(tenant, 'MSM'); return { channelType: 'whatsapp', whatsappTransport: 'wweb', displayPhoneNumber: 'wweb:MSM:5491112345678' }; },
-    now: () => now,
+    getDb: async () => db, now: () => now, getRuntimeByTenantId: async tenant => {
+      assert.equal(tenant, 'MSM');
+      return { tenantId: tenant, channelType: 'whatsapp', whatsappTransport: 'wweb', displayPhoneNumber: '5491112345678', ...override };
+    },
   });
-  assert.deepEqual(await send('+54 9 3462 123456', '123456', 'register'), { queued: true });
-  assert.equal(collectionName, 'wa_wweb_actions');
+  return { actions, send, now };
+}
+
+test('MSM enqueues one private code with 10 minute TTL and omits it from agent history', async () => {
+  const { actions, send, now } = fixture();
+  await send('+5493462123456', '123456');
   assert.equal(actions.length, 1);
-  assert.equal(actions[0].tenantId, 'MSM');
-  assert.equal(actions[0].lockId, 'MSM:5491112345678');
-  assert.equal(actions[0].to, '+5493462123456');
-  assert.equal(actions[0].action, 'send_message');
-  assert.match(actions[0].text, /123456/);
-  assert.equal(actions[0].expiresAt.getTime() - now.getTime(), 10 * 60 * 1000);
+  const [record] = actions;
+  assert.equal(record.to, '+5493462123456');
+  assert.equal(record.lockId, 'MSM:5491112345678');
+  assert.equal(record.action, 'send_message');
+  assert.equal(record.msmExpiresAt - now, 600000);
+  assert.match(record.text, /123456/);
+  assert.ok(isPrivateNotice(record.text));
+  const row = { direction: 'out', body: record.text };
+  protectAgentLog('MSM', { update: { $setOnInsert: row } });
+  assert.doesNotMatch(row.body, /123456/);
 });
 
-test('does not queue when the MSM runtime is not WhatsApp Web or a recipient is invalid', async () => {
-  let dbReads = 0;
-  const base = { getDb: async () => { dbReads++; return { databaseName: 'Cluster0', collection: () => ({ createIndex: async () => {}, insertOne: async () => {} }) }; } };
-  const wrongChannel = createMecanWhatsAppSender({ ...base, getRuntimeByTenantId: async tenant => { assert.equal(tenant, 'MSM'); return { channelType: 'whatsapp', whatsappTransport: 'api' }; } });
-  await assert.rejects(wrongChannel('+5493462123456', '123456'), /mecan_msm_wweb_unavailable/);
-  const missingRuntime = createMecanWhatsAppSender({ ...base, getRuntimeByTenantId: async () => null });
-  await assert.rejects(missingRuntime('+5493462123456', '123456'), /mecan_msm_wweb_unavailable/);
-  const noRecipient = createMecanWhatsAppSender({ ...base, getRuntimeByTenantId: async () => { throw Error('should not be called'); } });
-  await assert.rejects(noRecipient('3462 123456', '123456'), /mecan_whatsapp_input_invalid/);
-  assert.equal(dbReads, 0);
-});
-
-test('refuses non-central database writes', async () => {
-  const send = createMecanWhatsAppSender({ getDb: async () => ({ databaseName: 'not-production' }), getRuntimeByTenantId: async () => ({ channelType: 'whatsapp', whatsappTransport: 'wweb', displayPhoneNumber: '5491112345678' }) });
-  await assert.rejects(send('+5493462123456', '123456'), /central_database_required/);
+test('no code is queued outside the central database, active MSM line and policy', async () => {
+  for (const config of [{ databaseName:'other' }, { state:'offline' }, { paused:true },
+    { override:{ tenantId:'OTHER' } }, { override:{ whatsappTransport:'api' } }, { override:{ displayPhoneNumber:'' } }]) {
+    const { actions, send } = fixture(config);
+    await assert.rejects(send('+5493462123456', '123456'));
+    assert.equal(actions.length, 0);
+  }
 });

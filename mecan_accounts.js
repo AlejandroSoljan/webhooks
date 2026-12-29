@@ -25,12 +25,12 @@ function mountMecanAccounts(app,{getDb,sendMail,sendWhatsApp,centralOnly=true,en
   if(!await limit(db,'register-ip:'+req.ip,10,3600000)||!await limit(db,'mail:'+address,5,3600000))return res.status(429).json({error:'Esperá unos minutos antes de intentarlo nuevamente.'});
   if(whatsappVerificationEnabled()){
    const recipient=require('./mecan_whatsapp_verification').normalizeRecipient(phone);
-   if(!recipient)return res.status(400).json({error:'Ingresá el teléfono de WhatsApp con código de país, por ejemplo +54 9 3462 123456.'});
+   if(!recipient)return res.status(400).json({error:'Ingresá tu WhatsApp con código de área y sin 0 ni 15. Para otros países, usá el prefijo internacional con +.'});
    if(typeof sendWhatsApp!=='function')return res.status(503).json({error:'La verificación por WhatsApp no está disponible en este momento.'});
-   if(!await limit(db,'whatsapp:'+recipient,5,3600000))return res.status(429).json({error:'Esperá unos minutos antes de pedir otro código.'});
+   if(!await limit(db,'whatsapp:'+recipient,5,3600000)||!await limit(db,'whatsapp-cooldown:'+recipient,1,60000))return res.status(429).json({error:'Esperá unos minutos antes de pedir otro código.'});
    const raw=token(),code=String(crypto.randomInt(100000,1000000)),exists=await db.collection('mecan_accounts').findOne({email:address});
-   if(!exists){const challenge={_id:sha(raw),purpose:'register_whatsapp',verificationChannel:'whatsapp',email:address,name,phone:`+${recipient}`,passwordHash:await passwordHash(password),promotions:false,privacyVersion:'2026-11-12',consentedAt:new Date(),codeHash:sha(raw+':'+code),attempts:0,createdAt:new Date(),expiresAt:new Date(Date.now()+600000)};await db.collection('mecan_account_challenges').insertOne(challenge);try{await sendWhatsApp(challenge.phone,code,'register');}catch(error){await db.collection('mecan_account_challenges').deleteOne({_id:challenge._id,consumedAt:{$exists:false}});throw error;}}
-   return res.json({challenge:raw,channel:'whatsapp',message:'Si los datos pueden registrarse, te enviamos un código al WhatsApp indicado. Vence en 10 minutos.'});
+   if(!exists){const challenge={_id:sha(raw),purpose:'register_whatsapp',verificationChannel:'whatsapp',email:address,name,phone:`+${recipient}`,passwordHash:await passwordHash(password),promotions:false,privacyVersion:'2026-11-12',consentedAt:new Date(),codeHash:sha(raw+':'+code),attempts:0,createdAt:new Date(),expiresAt:new Date(Date.now()+600000)};await db.collection('mecan_account_challenges').insertOne(challenge);try{await sendWhatsApp(challenge.phone,code,'register');}catch(error){await db.collection('mecan_account_challenges').deleteOne({_id:challenge._id,consumedAt:{$exists:false}});return res.status(503).json({error:'No pudimos enviar el código por WhatsApp. Intentá de nuevo en un minuto.'});}}
+   return res.json({challenge:raw,channel:'whatsapp',message:'Si los datos pueden registrarse, vas a recibir un código por WhatsApp. Si ya tenés cuenta, ingresá con tu correo.'});
   }
   if(!verificationEnabled()){const a={_id:crypto.randomUUID(),email:address,name,phone,passwordHash:await passwordHash(password),promotions:req.body.promotions===true,privacyVersion:'2026-11-12',consentedAt:new Date(),createdAt:new Date(),emailVerifiedAt:null,phoneVerifiedAt:null,features:[],expiresAt:new Date(Date.now()+365*86400000)};try{await db.collection('mecan_accounts').insertOne(a);}catch(e){if(e.code===11000)return res.status(409).json({error:'No se pudo registrar ese correo. Si ya tenés una cuenta, ingresá o contactá a soporte.'});throw e;}await grant(res,db,a._id);return res.json({account:profile(a)});}
   const raw=token(),code=String(crypto.randomInt(100000,1000000)),exists=await db.collection('mecan_accounts').findOne({email:address});
@@ -39,11 +39,11 @@ function mountMecanAccounts(app,{getDb,sendMail,sendWhatsApp,centralOnly=true,en
  }));
  app.post(base+'/verify',wrap(async(req,res,db)=>{if(!verificationEnabled()&&!whatsappVerificationEnabled())return res.status(503).json({error:'La verificación está deshabilitada.'});
   if(!await limit(db,'verify:'+req.ip,30,900000))return res.sendStatus(429);
-  const raw=clean(req.body.challenge,100),code=clean(req.body.code,6);if(!/^[A-Za-z0-9_-]{43}$/.test(raw)||!/^\d{6}$/.test(code))return res.status(400).json({error:'Código inválido.'});
+  const raw=clean(req.body.challenge,100),code=String(req.body.code||'').trim();if(!/^[A-Za-z0-9_-]{43}$/.test(raw)||!/^\d{6}$/.test(code))return res.status(400).json({error:'Código inválido.'});
   const c=await db.collection('mecan_account_challenges').findOneAndUpdate({_id:sha(raw),purpose:{$in:['register','register_whatsapp']},consumedAt:{$exists:false},expiresAt:{$gt:new Date()},attempts:{$lt:5}},{$inc:{attempts:1}},{returnDocument:'after'});
   if(!c||c.codeHash!==sha(raw+':'+code))return res.status(400).json({error:'Código incorrecto o vencido.'});
   const claimed=await db.collection('mecan_account_challenges').updateOne({_id:c._id,consumedAt:{$exists:false}},{$set:{consumedAt:new Date()}});if(!claimed.modifiedCount)return res.status(400).json({error:'Este código ya fue utilizado.'});
-  const a={_id:crypto.randomUUID(),email:c.email,name:c.name,phone:c.phone,passwordHash:c.passwordHash,promotions:c.promotions,privacyVersion:c.privacyVersion,consentedAt:c.consentedAt,...(c.verificationChannel==='whatsapp'?{phoneVerifiedAt:new Date()}:{emailVerifiedAt:new Date()}),createdAt:new Date(),features:[]};
+  const a={_id:crypto.randomUUID(),expiresAt:new Date(Date.now()+365*86400000),email:c.email,name:c.name,phone:c.phone,passwordHash:c.passwordHash,promotions:c.promotions,privacyVersion:c.privacyVersion,consentedAt:c.consentedAt,...(c.purpose==='register_whatsapp'?{phoneVerifiedAt:new Date()}:{emailVerifiedAt:new Date()}),createdAt:new Date(),features:[]};
   try{await db.collection('mecan_accounts').insertOne(a);}catch(e){if(e.code===11000)return res.status(409).json({error:'Ya existe una cuenta con ese correo. Ingresá o recuperá tu contraseña.'});throw e;}
   await grant(res,db,a._id);res.json({account:profile(a)});
  }));

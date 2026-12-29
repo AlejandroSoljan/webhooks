@@ -15,6 +15,8 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `ASISTO_CONFIG_COLLECTION` | [app_asisto_ws.js:148](../../app_asisto_ws.js#L148); [app_asisto_ws.js:637](../../app_asisto_ws.js#L637); [telegram_runtime.js:16](../../telegram_runtime.js#L16) |
 | `ASISTO_DOMAIN_STATUS_API_KEY` | [endpoint.js:15](../../endpoint.js#L15); [help_tool.js:28](../../help_tool.js#L28) |
 | `ASISTO_HELP_API_KEY` | [help_tool.js:26](../../help_tool.js#L26) |
+| `ASISTO_MSM_ADMIN_PHONES` | [msm_conversations.js:22](../../msm_conversations.js#L22) |
+| `ASISTO_MSM_INBOX_ENABLED` | [auth_ui.js:1414](../../auth_ui.js#L1414); [msm_conversations.js:10](../../msm_conversations.js#L10) |
 | `ASISTO_OPENAI_API_KEY` | [fleteros_viajes_panel.js:1000](../../fleteros_viajes_panel.js#L1000) |
 | `AUDIO_CACHE_TTL_MS` | [logic.js:29](../../logic.js#L29) |
 | `AUTH_COOKIE_NAME` | [auth_ui.js:28](../../auth_ui.js#L28) |
@@ -38,9 +40,9 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `CLIENT_PHONE_ACCESS_MAX_NUMBERS` | [client_phone_access.js:11](../../client_phone_access.js#L11) |
 | `COMPORTAMIENTO` | [logic.js:359](../../logic.js#L359) |
 | `DB_NAME` | [src/script/migrate_products_tenant.js:7](../../src/script/migrate_products_tenant.js#L7) |
-| `DEFAULT_CITY` | [endpoint.js:11926](../../endpoint.js#L11926); [endpoint.js:12346](../../endpoint.js#L12346); [logic.js:1539](../../logic.js#L1539); [logic.js:3102](../../logic.js#L3102); [src/whatsapp/webhook.routes.js:532](../../src/whatsapp/webhook.routes.js#L532); [src/whatsapp/webhook.routes.js:646](../../src/whatsapp/webhook.routes.js#L646) |
-| `DEFAULT_COUNTRY` | [endpoint.js:11928](../../endpoint.js#L11928); [endpoint.js:12348](../../endpoint.js#L12348); [logic.js:1541](../../logic.js#L1541); [logic.js:3104](../../logic.js#L3104); [src/whatsapp/webhook.routes.js:534](../../src/whatsapp/webhook.routes.js#L534); [src/whatsapp/webhook.routes.js:648](../../src/whatsapp/webhook.routes.js#L648) |
-| `DEFAULT_PROVINCE` | [endpoint.js:11927](../../endpoint.js#L11927); [endpoint.js:12347](../../endpoint.js#L12347); [logic.js:1540](../../logic.js#L1540); [logic.js:3103](../../logic.js#L3103); [src/whatsapp/webhook.routes.js:533](../../src/whatsapp/webhook.routes.js#L533); [src/whatsapp/webhook.routes.js:647](../../src/whatsapp/webhook.routes.js#L647) |
+| `DEFAULT_CITY` | [endpoint.js:11939](../../endpoint.js#L11939); [endpoint.js:12359](../../endpoint.js#L12359); [logic.js:1539](../../logic.js#L1539); [logic.js:3102](../../logic.js#L3102); [src/whatsapp/webhook.routes.js:532](../../src/whatsapp/webhook.routes.js#L532); [src/whatsapp/webhook.routes.js:646](../../src/whatsapp/webhook.routes.js#L646) |
+| `DEFAULT_COUNTRY` | [endpoint.js:11941](../../endpoint.js#L11941); [endpoint.js:12361](../../endpoint.js#L12361); [logic.js:1541](../../logic.js#L1541); [logic.js:3104](../../logic.js#L3104); [src/whatsapp/webhook.routes.js:534](../../src/whatsapp/webhook.routes.js#L534); [src/whatsapp/webhook.routes.js:648](../../src/whatsapp/webhook.routes.js#L648) |
+| `DEFAULT_PROVINCE` | [endpoint.js:11940](../../endpoint.js#L11940); [endpoint.js:12360](../../endpoint.js#L12360); [logic.js:1540](../../logic.js#L1540); [logic.js:3103](../../logic.js#L3103); [src/whatsapp/webhook.routes.js:533](../../src/whatsapp/webhook.routes.js#L533); [src/whatsapp/webhook.routes.js:647](../../src/whatsapp/webhook.routes.js#L647) |
 | `DEFAULT_TENANT` | [src/script/migrate_products_tenant.js:8](../../src/script/migrate_products_tenant.js#L8) |
 | `DEMO_RODAVEN_API_KEY` | [demo_catalog_api.js:155](../../demo_catalog_api.js#L155); [demo_catalog_api.js:169](../../demo_catalog_api.js#L169) |
 | `DEMO_RODAVEN_DATA_FILE` | [demo_catalog_api.js:43](../../demo_catalog_api.js#L43) |
@@ -104,7 +106,7 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `MP_SUBSCRIPTIONS_PUBLIC_URL` | [mercadopago_subscriptions.js:16](../../mercadopago_subscriptions.js#L16) |
 | `MP_SUBSCRIPTIONS_TEST_PAYER_ID` | [mercadopago_subscriptions.js:15](../../mercadopago_subscriptions.js#L15) |
 | `MP_SUBSCRIPTIONS_WEBHOOK_SECRET` | [mercadopago_subscriptions.js:14](../../mercadopago_subscriptions.js#L14) |
-| `NODE_ENV` | [auth_ui.js:229](../../auth_ui.js#L229); [endpoint.js:10768](../../endpoint.js#L10768); [src/whatsapp/webhook.routes.js:79](../../src/whatsapp/webhook.routes.js#L79) |
+| `NODE_ENV` | [auth_ui.js:229](../../auth_ui.js#L229); [endpoint.js:10781](../../endpoint.js#L10781); [src/whatsapp/webhook.routes.js:79](../../src/whatsapp/webhook.routes.js#L79) |
 | `NUMERO` | [app_asisto_ws.js:53](../../app_asisto_ws.js#L53); [telegram_runtime.js:356](../../telegram_runtime.js#L356) |
 | `OPENAI_API_KEY` | [fleteros_viajes_panel.js:1000](../../fleteros_viajes_panel.js#L1000); [logic.js:12](../../logic.js#L12); [src/support/crypto.js:45](../../src/support/crypto.js#L45) |
 | `OPENAI_CPE_MODEL` | [fleteros_viajes_panel.js:1004](../../fleteros_viajes_panel.js#L1004) |
@@ -114,7 +116,7 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `OPENAI_VISION_FALLBACK_MODEL` | [logic.js:1266](../../logic.js#L1266) |
 | `ORDER_CONFIG_CACHE_TTL_MS` | [order_config.js:9](../../order_config.js#L9) |
 | `PHONE_NUMBER_ID` | [logic.js:22](../../logic.js#L22); [wa_inbox_panel.js:19](../../wa_inbox_panel.js#L19) |
-| `PORT` | [endpoint.js:12513](../../endpoint.js#L12513); [endpoint.js:12521](../../endpoint.js#L12521); [server.js:6](../../server.js#L6) |
+| `PORT` | [endpoint.js:12526](../../endpoint.js#L12526); [endpoint.js:12534](../../endpoint.js#L12534); [server.js:6](../../server.js#L6) |
 | `PUBLIC_BASE_URL` | [auth_ui.js:24](../../auth_ui.js#L24); [customer_queue.js:66](../../customer_queue.js#L66); [restaurant.js:30](../../restaurant.js#L30); [restaurant.js:178](../../restaurant.js#L178); [restaurant.js:227](../../restaurant.js#L227); [restaurant.js:237](../../restaurant.js#L237); [src/support/config.js:8](../../src/support/config.js#L8) |
 | `QR_CONFIG_CACHE_MS` | [qr_product_web.js:33](../../qr_product_web.js#L33) |
 | `QR_PRODUCT_API_MAX_CONCURRENT` | [qr_product_web.js:36](../../qr_product_web.js#L36) |
@@ -150,7 +152,7 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `TELEGRAM_BOT_TOKEN` | [telegram_runtime.js:354](../../telegram_runtime.js#L354) |
 | `TELEGRAM_BOT_USERNAME` | [telegram_runtime.js:355](../../telegram_runtime.js#L355) |
 | `TENANT_AI_CONFIG_CACHE_TTL_MS` | [logic.js:17](../../logic.js#L17) |
-| `TENANT_ID` | [app_asisto_ws.js:52](../../app_asisto_ws.js#L52); [bot_test_panel.js:22](../../bot_test_panel.js#L22); [bot_test_panel.js:48](../../bot_test_panel.js#L48); [client_phone_access.js:194](../../client_phone_access.js#L194); [client_phone_access.js:195](../../client_phone_access.js#L195); [client_phone_access.js:198](../../client_phone_access.js#L198); [client_phone_access.js:203](../../client_phone_access.js#L203); [conversation_followup_panel.js:16](../../conversation_followup_panel.js#L16); [conversation_followup_panel.js:69](../../conversation_followup_panel.js#L69); [endpoint.js:41](../../endpoint.js#L41); [endpoint.js:1870](../../endpoint.js#L1870); [fleteros_viajes_panel.js:23](../../fleteros_viajes_panel.js#L23); [fleteros_viajes_panel.js:55](../../fleteros_viajes_panel.js#L55); [fleteros_viajes_panel.js:3017](../../fleteros_viajes_panel.js#L3017); [logic.js:32](../../logic.js#L32); [order_config_panel.js:30](../../order_config_panel.js#L30); [order_config_panel.js:31](../../order_config_panel.js#L31); [restaurant.js:23](../../restaurant.js#L23); [restaurant.js:222](../../restaurant.js#L222); [restaurant.js:232](../../restaurant.js#L232); [restaurant.js:258](../../restaurant.js#L258); [restaurant.js:266](../../restaurant.js#L266); [restaurant_operations.js:160](../../restaurant_operations.js#L160); [telegram_runtime.js:353](../../telegram_runtime.js#L353); [wa_inbox_panel.js:17](../../wa_inbox_panel.js#L17); [wa_inbox_panel.js:33](../../wa_inbox_panel.js#L33) |
+| `TENANT_ID` | [app_asisto_ws.js:52](../../app_asisto_ws.js#L52); [bot_test_panel.js:22](../../bot_test_panel.js#L22); [bot_test_panel.js:48](../../bot_test_panel.js#L48); [client_phone_access.js:194](../../client_phone_access.js#L194); [client_phone_access.js:195](../../client_phone_access.js#L195); [client_phone_access.js:198](../../client_phone_access.js#L198); [client_phone_access.js:203](../../client_phone_access.js#L203); [conversation_followup_panel.js:16](../../conversation_followup_panel.js#L16); [conversation_followup_panel.js:69](../../conversation_followup_panel.js#L69); [endpoint.js:41](../../endpoint.js#L41); [endpoint.js:1882](../../endpoint.js#L1882); [fleteros_viajes_panel.js:23](../../fleteros_viajes_panel.js#L23); [fleteros_viajes_panel.js:55](../../fleteros_viajes_panel.js#L55); [fleteros_viajes_panel.js:3017](../../fleteros_viajes_panel.js#L3017); [logic.js:32](../../logic.js#L32); [order_config_panel.js:30](../../order_config_panel.js#L30); [order_config_panel.js:31](../../order_config_panel.js#L31); [restaurant.js:23](../../restaurant.js#L23); [restaurant.js:222](../../restaurant.js#L222); [restaurant.js:232](../../restaurant.js#L232); [restaurant.js:258](../../restaurant.js#L258); [restaurant.js:266](../../restaurant.js#L266); [restaurant_operations.js:160](../../restaurant_operations.js#L160); [telegram_runtime.js:353](../../telegram_runtime.js#L353); [wa_inbox_panel.js:17](../../wa_inbox_panel.js#L17); [wa_inbox_panel.js:33](../../wa_inbox_panel.js#L33) |
 | `TENANT_RUNTIME_CACHE_TTL_MS` | [tenant.js:9](../../tenant.js#L9); [tenant_runtime.js:10](../../tenant_runtime.js#L10) |
 | `TG_ACTION_POLL_MS` | [telegram_runtime.js:19](../../telegram_runtime.js#L19) |
 | `TG_API` | [telegram_runtime.js:358](../../telegram_runtime.js#L358) |
@@ -178,10 +180,10 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `VISION_MODEL` | [logic.js:14](../../logic.js#L14) |
 | `WA_INBOX_UPLOAD_MAX_BYTES` | [wa_inbox_panel.js:21](../../wa_inbox_panel.js#L21) |
 | `WHATSAPP_ACCESS_TOKEN` | [logic.js:31](../../logic.js#L31); [wa_inbox_panel.js:20](../../wa_inbox_panel.js#L20) |
-| `WHATSAPP_APP_SECRET` | [endpoint.js:1860](../../endpoint.js#L1860); [endpoint.js:10767](../../endpoint.js#L10767); [src/whatsapp/webhook.routes.js:78](../../src/whatsapp/webhook.routes.js#L78) |
+| `WHATSAPP_APP_SECRET` | [endpoint.js:1872](../../endpoint.js#L1872); [endpoint.js:10780](../../endpoint.js#L10780); [src/whatsapp/webhook.routes.js:78](../../src/whatsapp/webhook.routes.js#L78) |
 | `WHATSAPP_TOKEN` | [logic.js:31](../../logic.js#L31); [wa_inbox_panel.js:20](../../wa_inbox_panel.js#L20) |
 | `WHATSAPP_VERIFY_TOKEN` | [endpoint.js:11](../../endpoint.js#L11) |
 | `WHISPER_MODEL` | [logic.js:30](../../logic.js#L30) |
-| `WWEB_AGENT_JSON_LIMIT` | [endpoint.js:688](../../endpoint.js#L688) |
+| `WWEB_AGENT_JSON_LIMIT` | [endpoint.js:690](../../endpoint.js#L690) |
 | `WWEB_API_KEY` | [endpoint.js:12](../../endpoint.js#L12); [help_tool.js:29](../../help_tool.js#L29); [src/support/crypto.js:44](../../src/support/crypto.js#L44); [wweb_phone_access.js:60](../../wweb_phone_access.js#L60) |
 | `WWEB_CONTROL_API_TIMEOUT_MS` | [wweb_control_client.js:58](../../wweb_control_client.js#L58) |
