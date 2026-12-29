@@ -167,7 +167,7 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/contact-control` | [src/support/extension.js:280](../../src/support/extension.js#L280) | `, route(async (req, s, scope) => {` |
 | GET | `/customer-app/:tenant/` | [customer_queue.js:114](../../customer_queue.js#L114) | ` + mode, wrap(async (req, res) => {` |
 | GET | `/customer-app/:tenant` | [customer_app_web.js:141](../../customer_app_web.js#L141) | `, (req, res) => { const t = tenant(req.params.tenant); if (!t) return res.status(400).send("Dominio inválido")` |
-| GET | `/customer-app/MCN/account` | [mecan_accounts.js:56](../../mecan_accounts.js#L56) | `,(req,res)=>{if(req.hostname!=='asistobot.com.ar')return res.redirect(origin+'/customer-app/MCN/account');res.` |
+| GET | `/customer-app/MCN/account` | [mecan_accounts.js:99](../../mecan_accounts.js#L99) | `,(req,res)=>{if(req.hostname!=='asistobot.com.ar')return res.redirect(origin+'/customer-app/MCN/account');res.` |
 | GET | `/customer-app/download/android` | [customer_app_web.js:140](../../customer_app_web.js#L140) | `, (_req, res) => res.download(require('path').join(__dirname, 'Asisto-1.1.7.apk'), 'Asisto-1.1.7.apk'));` |
 | GET | `/drafts/:id/evidence` | [src/support/routes.js:63](../../src/support/routes.js#L63) | `, route((req, s, scope) => s.evidence(scope, req.params.id)));` |
 | GET | `/drafts/:id/mail` | [src/support/extension.js:92](../../src/support/extension.js#L92) | `, route(async (req,s,scope) => { const row = await rowFor(req,s,scope); return mailFactory(s).history(scope,ro` |

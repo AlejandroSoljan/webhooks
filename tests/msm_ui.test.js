@@ -7,6 +7,44 @@ const { JSDOM } = require('jsdom');
 const page = path => readFileSync(require.resolve('../' + path), 'utf8');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
+test('Mi cuenta permite verificar el teléfono registrado y volver al perfil sin editarlo',async t=>{
+  const account={name:'Cliente',phone:'1100000000',email:'perfil@example.test',phoneVerified:false};
+  const calls=[];
+  const dom=new JSDOM(page('mecan_account.html'),{
+    url:'https://asistobot.com.ar/customer-app/MCN/account',runScripts:'dangerously',
+    beforeParse(w){
+      w.fetch=async(url,opts)=>{
+        const path=url.split('/').pop();
+        calls.push(path);
+        if(path==='me')return Response.json({account,verification:{whatsapp:true}});
+        if(path==='phone-request'){
+          assert.deepEqual(JSON.parse(opts.body),{});
+          return Response.json({challenge:'profile',channel:'whatsapp',message:'Código solicitado'});
+        }
+        assert.deepEqual(JSON.parse(opts.body),{challenge:'profile',fromProfile:true,code:'123456'});
+        return Response.json({account:{...account,phoneVerified:true}});
+      };
+    },
+  });
+  t.after(()=>dom.window.close());
+  const el=id=>dom.window.document.getElementById(id);
+  await flush();
+  assert.equal(el('profile').hidden,false);
+  assert.equal(el('error').textContent,'');
+  assert.equal(el('verify-phone').hidden,false);
+  el('verify-phone').click();
+  await flush();
+  assert.equal(el('verify-back').dataset.view,'profile');
+  assert.equal(el('verify-login').hidden,true);
+  el('verify-form').elements.code.value='123456';
+  el('verify-form').requestSubmit();
+  await flush();
+  assert.equal(el('profile').hidden,false);
+  assert.equal(el('verify-phone').hidden,true);
+  assert.equal(el('phone-status').textContent,'WhatsApp verificado');
+  assert.deepEqual(calls,['me','phone-request','verify']);
+});
+
 test('Mi cuenta requests a WhatsApp code, displays bad input, activates only after confirmation', async t => {
   const calls = [];
   const dom = new JSDOM(page('mecan_account.html'), {
