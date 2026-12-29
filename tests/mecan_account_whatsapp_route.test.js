@@ -9,6 +9,80 @@ const { mountMecanAccounts } = require('../mecan_accounts');
 const { createMecanWhatsAppSender } = require('../mecan_whatsapp_verification');
 const { claimAction } = require('../msm_wweb');
 
+test('una cuenta previa se verifica sin sustituir sus datos ni conceder acceso solo con un código',async t=>{
+  const mongo=await MongoMemoryServer.create();
+  let client,server;
+  t.after(async()=>{
+    if(server)await new Promise(resolve=>server.close(resolve));
+    if(client)await client.close();
+    await mongo.stop();
+  });
+  client=await MongoClient.connect(mongo.getUri(),{serverApi:{version:'1',strict:true}});
+  const db=client.db('Cluster0'),app=express(),out=[];
+  let whatsapp=false;
+  mountMecanAccounts(app,{getDb:async()=>db,enabled:()=>true,verificationEnabled:()=>false,
+    whatsappVerificationEnabled:()=>whatsapp,sendWhatsApp:async(phone,code)=>out.push({phone,code})});
+  server=app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  const post=(path,data,cookie='')=>fetch('http://127.0.0.1:'+server.address().port+'/api/mecan-account/'+path,{
+    method:'POST',headers:{origin:'https://asistobot.com.ar','content-type':'application/json',cookie},
+    body:JSON.stringify(data),
+  });
+  const register=async i=>{
+    const data={email:'previous'+i+'@example.test',name:'Original',phone:'110000000'+i,password:'test-only-password',privacyAccepted:true};
+    const res=await post('register',data);
+    assert.equal(res.status,200);
+    return {data,cookie:res.headers.get('set-cookie').split(';')[0]};
+  };
+  const a=await register(1),b=await register(2),c=await register(3);
+  const accounts=db.collection('mecan_accounts');
+  const original=await accounts.findOne({email:a.data.email});
+  await accounts.updateOne({_id:original._id},{$set:{features:['demo']}});
+  whatsapp=true;
+  assert.equal((await post('phone-request',{})).status,401);
+  assert.equal(out.length,0);
+  const request=async (path,body,cookie)=>{
+    const before=out.length;
+    const res=await post(path,body,cookie);
+    assert.equal(res.status,200);
+    const {challenge,channel}=await res.json();
+    assert.equal(channel,'whatsapp');
+    assert.equal(out.length,before+1);
+    return {challenge,code:out.at(-1).code,fromProfile:path==='phone-request'};
+  };
+  const proof=await request('phone-request',{phone:c.data.phone},b.cookie);
+  assert.equal(out.at(-1).phone,'+549'+b.data.phone);
+  assert.equal((await post('verify',proof)).status,401);
+  assert.equal((await post('verify',proof,a.cookie)).status,400);
+  assert.equal((await post('verify',{...proof,fromProfile:false})).status,400);
+  const ok=await post('verify',proof,b.cookie);
+  assert.equal((await ok.json()).account.phoneVerified,true);
+  assert.equal(ok.headers.get('set-cookie'),null);
+  assert.equal((await post('verify',proof,b.cookie)).status,400);
+  assert.equal((await post('phone-request',{},b.cookie)).status,409);
+  const wrongPhone=await request('register',{...a.data,phone:'1100000009'});
+  assert.equal(out.at(-1).phone,'+5491100000009');
+  const wrongPassword=await request('register',{...c.data,password:'new-fake-password'});
+  for(const x of [wrongPhone,wrongPassword]){
+    const res=await post('verify',x);
+    assert.equal(res.status,409);
+    assert.equal((await res.json()).loginRequired,true);
+    assert.equal(res.headers.get('set-cookie'),null);
+  }
+  assert.equal(await accounts.countDocuments({phoneVerifiedAt:{$type:'date'}}),1);
+  const resume=await request('register',{...a.data,phone:'+549'+a.data.phone,name:'Other'});
+  assert.equal(out.at(-1).phone,'+549'+a.data.phone);
+  const result=await post('verify',resume);
+  assert.equal(result.status,200);
+  assert.ok(result.headers.get('set-cookie'));
+  assert.equal((await result.json()).account.phoneVerified,true);
+  assert.equal((await post('verify',resume)).status,400);
+  const verified=await accounts.findOne({_id:original._id});
+  for(const field of ['name','phone','email','passwordHash','createdAt'])assert.deepEqual(verified[field],original[field]);
+  assert.deepEqual(verified.features,['demo']);
+  assert.equal(await accounts.countDocuments(),3);
+});
+
 test('Mi cuenta declares the WhatsApp verification step and its inline script is valid JavaScript', () => {
   const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../mecan_account.html'), 'utf8');
   const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1];
