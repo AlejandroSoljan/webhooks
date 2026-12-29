@@ -8,7 +8,7 @@ Ambas funciones usan la línea predeterminada del dominio MSM. El servidor resue
 | --- | --- | --- |
 | `ASISTO_MSM_INBOX_ENABLED` | Desactivada | Con `true` muestra la bandeja y procesa nuevos mensajes del agente. |
 | `ASISTO_MSM_ADMIN_PHONES` | Vacía | Destinatarios privados de los avisos. Cargar los tres celulares separados por comas en la configuración del entorno. Se eliminan duplicados. Un valor inválido, vacío o que incluya al emisor impide distribuir el aviso. |
-| `MECAN_WHATSAPP_VERIFY_ENABLED` | Desactivada | Con `true` exige verificar el teléfono antes de crear la cuenta, incluso si también está habilitado el correo. |
+| `MECAN_WHATSAPP_VERIFY_ENABLED` | Desactivada | Con `true` exige verificar el teléfono antes de crear la cuenta, incluso si también está habilitado el correo. Solo se acepta el canal vigente al verificar. Si cambia durante el alta, hay que pedir un código por el nuevo canal. |
 
 Para Argentina se admiten los diez dígitos con área sin 0 ni 15 y los formatos 54 o 549 con el número. Se normalizan a 549 y diez dígitos. Para destinos extranjeros usar + y prefijo internacional. Los teléfonos de los administradores se configuran fuera de Git. Recibir un aviso no otorga permisos.
 

@@ -6,6 +6,8 @@ const express = require('express');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const { MongoClient } = require('mongodb');
 const { mountMecanAccounts } = require('../mecan_accounts');
+const { createMecanWhatsAppSender } = require('../mecan_whatsapp_verification');
+const { claimAction } = require('../msm_wweb');
 
 test('Mi cuenta declares the WhatsApp verification step and its inline script is valid JavaScript', () => {
   const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../mecan_account.html'), 'utf8');
@@ -78,4 +80,58 @@ test('Mecan registration verifies the phone through the mocked MSM sender before
   await db.collection('mecan_account_challenges').updateOne({ phone:'+5491100000002' },{ $set:{ expiresAt:new Date(0) } });
   assert.equal((await post('verify',{challenge:expired.challenge,code:delivered[1]})).status,400);
   assert.equal(await db.collection('mecan_accounts').countDocuments(),1);
+});
+
+test('only the selected channel can complete registration, including a change to MSM during signup', async t => {
+  const mongo = await MongoMemoryServer.create();
+  let client, server;
+  t.after(async () => {
+    if (server) await new Promise(resolve => server.close(resolve));
+    if (client) await client.close();
+    await mongo.stop();
+  });
+  client = await MongoClient.connect(mongo.getUri(), { serverApi: { version:'1', strict:true } });
+  const db = client.db('Cluster0');
+  const getDb = async () => db;
+  const numero = '5491100000000';
+  const getRuntimeByTenantId = async tenantId => ({
+    tenantId, channelType:'whatsapp', whatsappTransport:'wweb', displayPhoneNumber:numero,
+  });
+  const app = express();
+  let useWhatsApp = false, mailCode;
+  mountMecanAccounts(app, {
+    getDb, enabled:() => true, verificationEnabled:() => true, whatsappVerificationEnabled:() => useWhatsApp,
+    sendMail:async (_, code) => { mailCode = code; },
+    sendWhatsApp:createMecanWhatsAppSender({ getDb, getRuntimeByTenantId }),
+  });
+  server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const post = (path, body) => fetch('http://127.0.0.1:' + server.address().port + '/api/mecan-account/' + path, {
+    method:'POST', headers:{ origin:'https://asistobot.com.ar', 'content-type':'application/json' }, body:JSON.stringify(body),
+  });
+  const signup = { name:'Test', phone:'1111111111', email:'test@example.test', password:'synthetic-password', privacyAccepted:true };
+  const mail = await (await post('register', signup)).json();
+  assert.match(mailCode, /^\d{6}$/);
+  useWhatsApp = true;
+  assert.equal((await post('verify', { challenge:mail.challenge, code:mailCode })).status, 400);
+  const lockId = 'MSM:' + numero;
+  await db.collection('wa_locks').insertOne({ _id:lockId, lastSeenAt:new Date(), state:'online' });
+  const { challenge, channel } = await (await post('register', signup)).json();
+  assert.equal(channel, 'whatsapp');
+  const queue = db.collection('wa_wweb_actions');
+  const message = await claimAction(queue, numero, { lockId, doneAt:{ $exists:false } },
+    { $set:{ doneAt:new Date() } }, { returnDocument:'after' });
+  assert.equal(message.to, '+5491111111111');
+  const code = message.text.match(/\b\d{6}\b/)[0];
+  assert.equal((await queue.findOne({ _id:message._id })).text, undefined);
+  useWhatsApp = false;
+  assert.equal((await post('verify', { challenge, code })).status, 400);
+  assert.equal(await db.collection('mecan_accounts').countDocuments(), 0);
+  useWhatsApp = true;
+  const verified = await post('verify', { challenge, code });
+  assert.equal(verified.status, 200);
+  const { account } = await verified.json();
+  assert.equal(account.phoneVerified, true);
+  assert.equal(account.emailVerified, false);
+  assert.equal(await db.collection('mecan_accounts').countDocuments(), 1);
 });
