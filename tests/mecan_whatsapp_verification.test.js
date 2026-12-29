@@ -59,3 +59,28 @@ test('no code is queued outside the central database, active MSM line and policy
     assert.equal(actions.length, 0);
   }
 });
+
+test('dedicated MSM requires the exact configured Baileys session and never replaces another channel', async () => {
+  const { msmChannel } = require('../msm_wweb');
+  const now = new Date(), numero = '5491100000000';
+  const configured = { tenantId:'MSM', numero, activeWwebEngine:'baileys', state:'online', lastSeenAt:now };
+  let lock = configured, paused = false;
+  const db = { collection:name => ({ findOne:async filter => {
+    if (name === 'tenant_config') {
+      assert.deepEqual(filter, { _id:'MSM' });
+      return { numero };
+    }
+    assert.deepEqual(filter, { _id:'MSM:' + numero });
+    if (name === 'wa_locks') return lock;
+    assert.equal(name, 'wa_wweb_policies');
+    return { paused };
+  } }) };
+  const resolve = () => msmChannel(db, async () => null, now);
+  assert.deepEqual(await resolve(), { tenantId:'MSM', numero, lockId:'MSM:' + numero, online:true });
+  paused = true;
+  assert.equal((await resolve()).online, false);
+  paused = false;
+  await assert.rejects(msmChannel(db, async () => ({ tenantId:'MSM', whatsappTransport:'api' }), now));
+  for (lock of [null, { ...configured, tenantId:'OTHER' }, { ...configured, numero:'5491100000001' },
+    { ...configured, activeWwebEngine:'other' }]) await assert.rejects(resolve());
+});

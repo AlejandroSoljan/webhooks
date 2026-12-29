@@ -2,6 +2,8 @@
 
 ## Alcance y configuración
 
+En instalaciones con agente dedicado sin fila en `tenant_channels`, el origen es exclusivamente `tenant_config` con `_id=MSM` y su campo `numero`. Para esa modalidad debe existir la sesión exacta de Baileys en `wa_locks` con número y dominio coincidentes. Una configuración de canal explícita tiene prioridad y nunca se sustituye si falla la validación. El envío se resuelve en la API central. Los turneros sirven la página y conservan la redirección del acceso local a la cuenta central sin cargar módulos de canales en el arranque.
+
 Ambas funciones usan la línea predeterminada del dominio MSM. El servidor resuelve el canal mediante `getRuntimeByTenantId('MSM')`, exige dominio MSM, canal `whatsapp`, transporte `wweb` y número válido. El número determina el lock exacto. Para enviar, la sesión debe indicar online, ready o active, con un latido dentro de los 30 segundos y sin pausa o bloqueo según `effectiveSessionState`. Comprobar que el canal predeterminado sea el WhatsApp de Asisto antes de habilitar estas funciones. No se cambia el modo del bot. Si se quiere atención exclusivamente humana, comprobar la configuración actual del bot de esa línea.
 
 | Variable del backend | Valor inicial | Uso |
@@ -34,6 +36,8 @@ Android y iPhone usan la página central `/customer-app/MCN/account`. El cliente
 3. `POST /api/mecan-account/verify` recibe `challenge` y `code`. Se admiten cinco intentos. La verificación consume el reto una sola vez, crea la cuenta, registra `phoneVerifiedAt` y abre la sesión. No acredita el correo. Para corregir el celular o pedir otro código se vuelve al formulario. Las cuentas existentes conservan el acceso. El restablecimiento de contraseña por correo sigue dependiendo de su opción específica.
 
 ## Validación y activación
+
+El publicador de Lightsail empaqueta `src/web/msm_conversations.html` dentro de `src` y el cliente en `static/msm_conversations_client.js`. Verificar ambos en el release activo antes de habilitar la bandeja. Comprobar que el enlace del aviso conserve el chat después del inicio de sesión. Para probar solo el enlace con un destinatario usar la URL de bandeja sin chat y evitar simular una nueva consulta en la línea productiva, porque una entrada real notifica a toda la lista configurada.
 
 Ejecutar con Node 24 las pruebas de `tests/msm_conversations.test.js`, `tests/msm_ui.test.js`, `tests/mecan_account_whatsapp_route.test.js` y `tests/mecan_whatsapp_verification.test.js`. Usan Mongo temporal, interfaces simuladas y datos sintéticos. Verificar en staging con agente y destinatarios de demostración la recepción, la apertura después del login, las respuestas de distintos operadores y los estados del agente. Probar el registro de MCN en ambos clientes. No utilizar la línea productiva en desarrollo.
 

@@ -102,7 +102,7 @@ function createInbox({ getDb, getRuntimeByTenantId, isClientPhoneAllowed, now = 
       }
     };
     app.get('/admin/inbox/asisto', ...access, (_req, res) =>
-      res.sendFile(require('node:path').join(__dirname, 'msm_conversations.html')));
+      res.sendFile(require('node:path').join(__dirname, 'src', 'web', 'msm_conversations.html')));
 
     app.get('/api/admin/asisto-inbox', ...access, route(async (_req, res, db, channel) => {
       const rows = await db.collection('msm_inbox_threads').aggregate([

@@ -53,7 +53,7 @@ test('Mi cuenta requests a WhatsApp code, displays bad input, activates only aft
 
 test('shared panel opens the private link and keeps drafts scoped to each chat', async t => {
   const a = 'a'.repeat(24), b = 'b'.repeat(24);
-  const dom = new JSDOM(page('msm_conversations.html'), {
+  const dom = new JSDOM(page('src/web/msm_conversations.html'), {
     url:'https://asistobot.com.ar/admin/inbox/asisto?chat=' + a, runScripts:'outside-only',
   });
   const win = dom.window;

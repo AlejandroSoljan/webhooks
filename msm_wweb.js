@@ -18,16 +18,24 @@ function senderNumber(runtime) {
 
 async function msmChannel(db, getRuntimeByTenantId, now = new Date()) {
   const rt = await getRuntimeByTenantId(MSM_TENANT);
-  if (rt?.tenantId !== MSM_TENANT || rt.channelType !== 'whatsapp' || rt.whatsappTransport !== 'wweb') {
+  if (rt != null && (rt.tenantId !== MSM_TENANT || rt.channelType !== 'whatsapp' || rt.whatsappTransport !== 'wweb')) {
     throw Error('mecan_msm_wweb_unavailable');
   }
-  const numero = senderNumber(rt);
+  // El agente dedicado puede estar vinculado directamente a tenant_config.
+  // Nunca sustituir un canal explícito ni tomar el primer lock disponible.
+  let numero = senderNumber(rt);
+  if (rt == null) {
+    const cfg = await db.collection('tenant_config').findOne({ _id: MSM_TENANT }, { projection: { numero: 1 } });
+    numero = senderNumber({ displayPhoneNumber: cfg?.numero });
+  }
   if (!numero) throw Error('mecan_msm_wweb_number_unavailable');
   const lockId = MSM_TENANT + ':' + numero;
   const [lock, policy] = await Promise.all([
-    db.collection('wa_locks').findOne({ _id: lockId }, { projection: { state: 1, lastSeenAt: 1, updatedAt: 1 } }),
+    db.collection('wa_locks').findOne({ _id: lockId }, { projection: { state: 1, lastSeenAt: 1, updatedAt: 1, tenantId: 1, numero: 1, activeWwebEngine: 1 } }),
     db.collection('wa_wweb_policies').findOne({ _id: lockId }),
   ]);
+  if (rt == null && (lock?.tenantId !== MSM_TENANT || String(lock.numero) !== numero ||
+    lock.activeWwebEngine !== 'baileys')) throw Error('mecan_msm_wweb_unavailable');
   const state = effectiveSessionState(lock, policy, +now);
   return { tenantId: MSM_TENANT, numero, lockId, online: state === 'online' || state === 'active' };
 }
