@@ -16,7 +16,8 @@ function publicDevice(d){return {installId:d.installId,shortId:String(d.installI
 function allowedUrl(raw,t){try{const u=new URL(raw||`https://asistobot.com.ar/customer-app/${t}`);if(u.protocol!=='https:'||!['asistobot.com.ar','www.asistobot.com.ar','asisto.com.ar','www.asisto.com.ar'].includes(u.hostname)||u.username||u.password||u.port||!(u.pathname===`/customer-app/${t}`||u.pathname===`/qr/${t}`))return null;u.searchParams.delete('asisto_notice');if(u.pathname===`/qr/${t}`){u.pathname=`/customer-app/${t}`;u.searchParams.set('view','prices');}return u;}catch{return null;}}
 function mountAppCenter(app,{auth,getDb,firebaseSender}){
  if(app.locals.appCenterMounted)return;app.locals.appCenterMounted=true;
- require('./mecan_accounts').mountMecanAccounts(app,{getDb});
+ const sendMecanWhatsApp=require('./mecan_whatsapp_verification').createMecanWhatsAppSender({getDb,getRuntimeByTenantId:id=>require('./tenant_runtime').getRuntimeByTenantId(id)});
+ require('./mecan_accounts').mountMecanAccounts(app,{getDb,sendWhatsApp:sendMecanWhatsApp});
  app.get('/static/mecan-account-nav.js',(_q,res)=>res.type('js').sendFile(require('path').join(__dirname,'mecan_account_nav.js')));
  const guard=auth?.requireAuth||((_q,res)=>res.sendStatus(401));
  const access=(req,res,next)=>{const t=clean(req.params.tenant,60).toUpperCase();if(!/^[A-Z0-9_-]+$/.test(t)||!(String(req.user?.role).toLowerCase()==='superadmin'||String(req.user?.tenantId).toUpperCase()===t))return res.sendStatus(403);req.centerTenant=t;next();};

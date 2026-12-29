@@ -296,6 +296,10 @@ Configurar fuente comercial, autenticación, mapeo de código/precio/stock e ide
 
 Configurar secciones, vendedores/puestos y acceso; verificar servicio escritor para evitar dos motores operando la misma cola. Kiosco, operador y display son pantallas diferentes. El modo claro/oscuro del operador no implica modificar el kiosco.
 
+### Conversaciones de Asisto y registro de Mecan por WhatsApp
+
+El [manual de WhatsApp de Asisto y altas de Mecan](ASISTO_MSM.md) documenta los avisos a administración, los permisos y el historial compartido de MSM. Detalla el registro de MCN desde Android y iPhone, la verificación del teléfono, la operación del agente, la retención y las pruebas. Las opciones de bandeja y verificación se activan por separado y empiezan apagadas.
+
 `queue_counter_reset_daily=true` reinicia numeración diaria; `false` continúa. No modificar contadores directamente para reiniciar una prueba. La reserva QR se activa al reclamar o imprimir; vencimientos y reintentos deben conservar identidad y no duplicar turnos. Traslado, finalización y ausente son acciones operativas distintas.
 
 Validar emisión → reclamación/impresión → espera → llamado → finalización. Probar audio de televisión, pantalla completa y resolución real. El navegador puede requerir gesto para habilitar sonido. Probar impresora física, falta de papel y reimpresión del mismo ticket. Verificar que el QR use un origen accesible desde el celular.

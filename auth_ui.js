@@ -1410,6 +1410,10 @@ function getNavItemsForUser(user, { includeHidden = false } = {}) {
   if (hasAccess(user, "followup")) items.push({ key: "followup", title: "Seguimiento", href: "/ui/followup" });
   if (hasAccess(user, "bot_test")) items.push({ key: "bot_test", title: "Pruebas Bot", href: "/ui/bot_test" });
   if (hasAccess(user, "inbox")) items.push({ key: "inbox", title: "WhatsApp", href: "/admin/inbox" });
+  if (isAdmin && hasAccess(user, 'inbox') && (user.role === 'superadmin' || user.tenantId === 'MSM') &&
+      process.env.ASISTO_MSM_INBOX_ENABLED === 'true') {
+    items.push({ key: 'msm_inbox', title: 'WhatsApp de Asisto', href: '/admin/inbox/asisto' });
+  }
   if (hasAccess(user, "fleteros")) items.push({ key: "fleteros", title: "Viajes Fleteros", href: "/admin/fleteros/viajes" });
   if (hasAccess(user, "productos")) items.push({ key: "productos", title: "Productos", href: "/ui/productos" });
   if (hasAccess(user, "resto")) items.push({ key: "resto", title: "Restaurante", href: "/ui/resto" });
@@ -1435,7 +1439,7 @@ function getNavItemsForUser(user, { includeHidden = false } = {}) {
   if (String(user?.role || '').toLowerCase() === 'superadmin') items.push({ key: "monetization", title: "Monetización", href: "/ui/monetization" });
 
   if (!includeHidden && user?.role === 'superadmin' && Array.isArray(user.allowedPages)) {
-    return items.filter(it => it.key === 'home' || user.allowedPages.includes(it.key) || (it.key === 'wweb' && user.allowedPages.includes('support')));
+    return items.filter(it => it.key === 'home' || user.allowedPages.includes(it.key) || (it.key === 'msm_inbox' && user.allowedPages.includes('inbox')) || (it.key === 'wweb' && user.allowedPages.includes('support')));
   }
   return items;
 }
@@ -6372,6 +6376,7 @@ function protectRoutes(app) {
 module.exports = {
   publicLandingPage: options => loginPage({ ...options, baseUrl: PUBLIC_SEO_ORIGIN }),
   attachUser,
+  hasAccess,
   requireAuth,
   requireAdmin,
   requireWwebAccess,

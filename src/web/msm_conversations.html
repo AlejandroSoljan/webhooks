@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Conversaciones · Asisto</title>
+<link rel="icon" href="/static/favicon-asisto.png">
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font:15px/1.45 system-ui,sans-serif;background:#edf3f7;color:#122e46}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0}
+:focus-visible{outline:3px solid #08aa94;outline-offset:-2px}
+button:disabled{opacity:.55;cursor:default}
+main{max-width:1250px;margin:auto;height:100dvh;padding:0 22px 22px;display:flex;flex-direction:column}
+header,.bar,.contact,.identity,.send,.brand,form{display:flex;align-items:center;gap:12px}
+header{padding:16px 0;justify-content:space-between}
+.brand{gap:7px;font-size:22px;letter-spacing:-.6px;font-weight:750;text-decoration:none;color:inherit}
+.brand img{width:36px;height:32px;object-fit:contain}
+#connection{font-size:13px;color:#536b7c}
+#connection[data-online=true]{color:#006851}
+#connection:before{content:'';display:inline-block;margin-right:7px;background:currentColor;border-radius:50%;width:8px;height:8px}
+.layout{display:grid;grid-template-columns:325px minmax(0,1fr);flex:1;min-height:0;background:white;border:1px solid #d6e2eb;border-radius:18px;overflow:hidden;box-shadow:0 10px 32px #102c4608}
+aside,article{display:flex;flex-direction:column;min-height:0;min-width:0}
+aside{border-right:1px solid #dbe5ec}
+.tools{padding:20px 18px 12px}
+h1,h2,p{margin:0}
+h1{font-size:21px;letter-spacing:-.5px}
+h2{font-size:16px}
+input,textarea{background:#f1f5f8;width:100%;border-radius:12px;border:1px solid transparent;padding:10px 13px}
+input{margin-top:14px}
+#contacts,#messages{overflow-y:auto;flex:1;overscroll-behavior:contain}
+.contact{width:100%;padding:14px 18px;text-align:left;border-top:1px solid #edf1f4}
+.contact:hover{background:#f5fafb}
+.contact[aria-current=true]{background:#e2f7f2;box-shadow:inset 4px 0 #008a73}
+.avatar{border-radius:50%;width:42px;height:42px;display:grid;place-items:center;background:#d4f1eb;color:#007761;font-weight:700;flex:none;font-size:13px}
+.copy{flex:1;min-width:0}
+small{display:block;color:#607385;font-size:12px}
+.copy small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:3px}
+.copy .pending{font-weight:650;color:#007260}
+time{font-size:11px;color:#607385}
+.empty{margin:auto;text-align:center;color:#557085;padding:24px}
+.empty strong{display:block;font-size:18px;color:#193d55;margin-bottom:6px}
+.bar{padding:14px 18px;border-bottom:1px solid #dbe5ec}
+#back{display:none}
+#messages{background:#f1f6f8;padding:20px}
+.bubble{padding:10px 14px;max-width:80%;width:fit-content;margin:0 0 13px;border-radius:4px 14px 14px 14px;background:white;box-shadow:0 1px 3px #00172e10;overflow-wrap:anywhere}
+.bubble p{white-space:pre-wrap}
+.bubble small{text-align:right;margin-top:5px;font-size:11px}
+.bubble.out{background:#d6f6ed;margin-left:auto;border-radius:14px 4px 14px 14px}
+.bubble strong{font-size:12px;color:#006952}
+#warning,.failed{color:#9a3026}
+#warning{background:#fff1ec;padding:8px 16px;font-size:13px}
+#warning:empty{display:none}
+form{padding:13px 16px;align-items:flex-end;border-top:1px solid #dbe5ec}
+textarea{font-size:16px;resize:vertical;min-height:46px;max-height:140px}
+.send{border-radius:12px;background:#007864;color:white;padding:0 16px;height:46px;font-weight:650;gap:8px}
+svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media(max-width:730px){
+main{padding:0}header{padding:10px 14px}.brand{font-size:20px}.layout{border:0;border-radius:0;grid-template-columns:1fr}
+aside{border:none}.open aside,.empty#start,main:not(.open) article{display:none}
+#back{display:grid;place-items:center;width:36px;height:42px}.bar{padding:9px;gap:8px}
+#messages{padding:12px}.bubble{max-width:90%}form{padding:10px 12px max(10px,env(safe-area-inset-bottom));gap:8px}.send span{display:none}.send{padding:0 13px}
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <a class="brand" href="/app" aria-label="Inicio de Asisto"><img src="/static/asisto-logo-solo.png" alt="">Asisto</a>
+    <span id="connection" role="status">Conectando…</span>
+  </header>
+  <p id="warning" role="alert"></p>
+  <div class="layout">
+    <aside>
+      <div class="tools"><h1>Conversaciones</h1><input id="search" type="search" inputmode="tel" placeholder="Buscar por teléfono" aria-label="Buscar por teléfono"></div>
+      <div id="contacts"></div>
+    </aside>
+    <div id="start" class="empty"><strong>WhatsApp de Asisto</strong>Elegí una conversación para ver el historial y responder.</div>
+    <article hidden>
+      <div class="bar">
+        <button id="back" aria-label="Volver a las conversaciones"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <div class="avatar" id="avatar"></div>
+        <div><h2 id="contact"></h2><small>Atención compartida</small></div>
+      </div>
+      <div id="messages" role="log" aria-label="Historial de la conversación"></div>
+      <form>
+        <textarea rows="1" maxlength="4096" placeholder="Escribí tu respuesta…" aria-label="Respuesta" required></textarea>
+        <button class="send" aria-label="Enviar respuesta" disabled><span>Enviar</span><svg viewBox="0 0 24 24"><path d="m21 3-7 18-4-8-8-4 19-6Zm0 0L10 13"/></svg></button>
+      </form>
+    </article>
+  </div>
+</main>
+<script src="/static/msm_conversations_client.js" defer></script>
+</body></html>

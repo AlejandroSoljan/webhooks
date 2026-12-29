@@ -169,6 +169,8 @@ auth.mountAuthRoutes(app);
 app.use("/ui", auth.requireAuth);
 // Protege rutas sensibles (admin/api/ui) detrás de login
 auth.protectRoutes(app);
+const msmInbox = require('./msm_conversations').createInbox({ getDb, getRuntimeByTenantId, isClientPhoneAllowed });
+const { isPrivateNotice, protectAgentLog, claimAction } = require('./msm_wweb');
 mountWebAccessRoutes(app, auth);
 mountTokenControlRoutes(app, auth);
 require('./help_stats').mountHelpStats(app, auth);
@@ -1009,6 +1011,7 @@ app.post('/api/ext/wweb/agent/db', wwebAgentJson, wwebAgentRequestMetrics, requi
     const collectionName = String(req.body?.collection || '').trim();
     const operation = String(req.body?.operation || '').trim();
     const args = wwebAgentDecode(req.body?.args || {});
+    if (collectionName === 'wa_wweb_message_log') protectAgentLog(tenantId, args);
 
     if (!tenantId || (!numero && collectionName !== 'tenant_config')) {
       return res.status(400).json({ ok: false, error: 'tenant_numero_required' });
@@ -1058,7 +1061,15 @@ app.post('/api/ext/wweb/agent/db', wwebAgentJson, wwebAgentRequestMetrics, requi
       result = await collection.deleteMany(query, options);
     } else if (operation === 'findOneAndUpdate') {
       const update = wwebAgentScopeUpdate(collectionName, args.update || {}, tenantId, numero);
-      result = await collection.findOneAndUpdate(query, update, options);
+      const claim = collectionName === 'wa_wweb_actions' && tenantId === 'MSM' && update.$set?.doneAt;
+      result = claim ? await claimAction(collection, numero, query, update, options)
+        : await collection.findOneAndUpdate(query, update, options);
+    }
+
+    if (collectionName === 'wa_wweb_message_log' && tenantId === 'MSM') {
+      const inserted = operation === 'insertOne' ? result.insertedId : operation === 'updateOne' && result.upsertedId;
+      if (inserted) await msmInbox.onLogInsert(db, tenantId, numero, inserted)
+        .catch(() => console.warn('[asisto-inbox] No se pudo completar la recepción o el aviso a administración.'));
     }
 
     if (collectionName === 'wa_api_message_windows' && !['find','findOne','deleteMany'].includes(operation)) {
@@ -1107,6 +1118,7 @@ app.post('/api/ext/wweb/agent/operator-message', wwebAgentJson, requireWwebAgent
     const text = String(req.body?.Mensaje ?? req.body?.mensaje ?? req.body?.text ?? '').trim();
     const messageId = String(req.body?.MessageId || req.body?.messageId || req.body?.id || '').trim();
     const source = String(req.body?.source || 'wweb_phone_operator').trim() || 'wweb_phone_operator';
+    if (tenantId === 'MSM' && isPrivateNotice(text)) return res.json({ ok: true, ignored: true });
 
     if (!tenantId || !ownPhone || !customerPhone || !text) {
       return res.status(400).json({ ok: false, error: 'tenant_numero_customer_text_required' });
@@ -4072,6 +4084,7 @@ app.get("/api/logs/messages", async (req, res) => {
 // No modifica endpoints existentes de Conversaciones.
 const { mountWhatsAppInboxPanel } = require("./wa_inbox_panel");
 mountWhatsAppInboxPanel(app, { auth });
+msmInbox.mount(app, auth);
 
 
 // ---------- Meta de conversación para admin (incluye manualOpen) ----------

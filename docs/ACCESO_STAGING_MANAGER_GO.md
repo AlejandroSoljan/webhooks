@@ -6,20 +6,10 @@ Actualizado el 14/12/2026. Guía operativa para el servidor de Asisto y staging.
 
 El servidor de producción está en la red Tailscale `100.76.215.98`; el nombre Linux informado es `ip-172-26-0-152`. El acceso autorizado para esta estación de trabajo es el usuario `ubuntu`, con sudo completo sin contraseña. No usar `manager-go-dev` para operaciones productivas: esa cuenta está limitada a staging y no tiene permisos para reparar el baseline de producción.
 
-Clave SSH registrada en esta estación: `C:\Users\Usuario\.ssh\nuvile-ssm\deploy-key`. El archivo privado no se copia al proyecto, a otra PC ni a Git. Comando:
+Usar el alias `asisto-aws` configurado en OpenSSH en esta estación. Consultar la ruta de la identidad registrada con `ssh -G asisto-aws` en la propia PC. La clave privada permanece fuera del proyecto y de Git. Para una sesión sin túnel local de MongoDB:
 
 ```powershell
-ssh -i C:\Users\Usuario\.ssh\nuvile-ssm\deploy-key ubuntu@100.76.215.98
-```
-
-Alias opcional en `C:\Users\Usuario\.ssh\config`:
-
-```sshconfig
-Host asisto-produccion
-    HostName 100.76.215.98
-    User ubuntu
-    IdentityFile C:/Users/Usuario/.ssh/nuvile-ssm/deploy-key
-    IdentitiesOnly yes
+ssh -o ClearAllForwardings=yes asisto-aws
 ```
 
 Comprobaciones de solo lectura en el host:
@@ -35,7 +25,7 @@ curl -fsS http://127.0.0.1:3000/healthz
 Desde PowerShell en esta estación se puede comprobar el acceso sin abrir una consola interactiva:
 
 ```powershell
-ssh -o BatchMode=yes -o ConnectTimeout=8 -i C:\Users\Usuario\.ssh\nuvile-ssm\deploy-key ubuntu@100.76.215.98 "hostname; sudo -n -l; readlink -f /opt/asisto/current; systemctl is-active asisto-production; curl -fsS http://127.0.0.1:3000/healthz"
+ssh -o BatchMode=yes -o ClearAllForwardings=yes -o ConnectTimeout=8 asisto-aws "hostname; sudo -n -l; readlink -f /opt/asisto/current; systemctl is-active asisto-production; curl -fsS http://127.0.0.1:3000/healthz"
 ```
 
 Para una publicación, integrar el cambio en `main`, verificar CI de Node 24 y ejecutar `sudo /usr/local/sbin/asisto-auto-deploy`. El publicador valida el release activo, ejecuta `npm ci` y la suite, cambia el enlace de release y comprueba `/healthz`; si falla la comprobación, vuelve al release anterior. Después comparar el release activo y `/var/lib/asisto-review/production.sha256`.
@@ -75,7 +65,7 @@ Con `ssh asisto-staging` conectado, el panel de staging está en `http://127.0.0
 
 El repositorio es `AlejandroSoljan/webhooks`. En esta estación GitHub utiliza Windows Credential Manager; los comandos `git`/`gh` recuperan el acceso sin mostrar el token. No solicitar ni pegar tokens en chats, scripts o archivos del proyecto. Si Git no elige la credencial guardada del titular en Windows, fijar el usuario para este repositorio con `git config --local credential.https://github.com.username AlejandroSoljan`.
 
-El helper local `C:\Users\Usuario\.ssh\nuvile-ssm\Read-EasvAws.ps1` pertenece a un usuario IAM de otra cuenta y no controla este Lightsail. No usarlo para publicar Asisto ni imprimir su salida. Para este servidor se utiliza SSH por Tailscale con la clave registrada indicada arriba. Si una PC distinta necesita acceso, se autoriza su propia clave pública y su propio acceso Tailscale; no se le transfiere la clave privada existente.
+Los scripts de otras cuentas de AWS no controlan este Lightsail. Para este servidor se utiliza SSH por Tailscale con la clave registrada indicada arriba. Si una PC distinta necesita acceso, se autoriza su propia clave pública y su propio acceso Tailscale; no se le transfiere la clave privada existente.
 
 ## Acceso de cada usuario a WhatsApp y al QR
 
