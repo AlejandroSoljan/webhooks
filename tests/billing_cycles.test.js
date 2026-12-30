@@ -208,7 +208,7 @@ test('Mis consumos sin sesión controla cada consulta, comparación y archivo po
   assert.equal((await get('&format=pdf',next)).status,403);
 });
 
-test('usa la key ya configurada, incluso repetida, sin copiarla a la URL final ni cruzar titulares',async t=>{
+test('conserva la URL con la key configurada, incluso repetida, y aísla las firmas por titular',async t=>{
   const old=process.env.AUTH_COOKIE_SECRET;
   process.env.AUTH_COOKIE_SECRET=require('node:crypto').randomBytes(32).toString('hex');
   const key='Ejemplo &+#?=ñ';
