@@ -20,5 +20,15 @@ test('event pricing ignores tenant overrides, respects mixed models and counts a
     const [mixed]=await col.aggregate([{$group:{_id:null,...costGroupFields()}}]).toArray();
     assert.equal(calculateEstimatedCost(mixed,tenant),0.229429);
     assert.equal(mixed.unpriced_events,1);
+    await col.insertMany([
+      {kind:'help_request',provider:'asisto',model:null,inputTokens:0,outputTokens:0,totalTokens:0},
+      {kind:'help_request',provider:'asisto',model:null,inputTokens:1,outputTokens:0,totalTokens:1},
+      {kind:'followup_classification',provider:'openai',model:'gpt-4o-mini',inputTokens:1000,outputTokens:1000},
+      {kind:'followup_classification',provider:'openai',model:'sin-precio',inputTokens:1000,outputTokens:1000}
+    ]);
+    const [checks]=await col.aggregate([{$match:{kind:{$in:['help_request','followup_classification']}}},
+      {$group:{_id:null,...costGroupFields()}}]).toArray();
+    assert.equal(calculateEstimatedCost(checks,tenant),0.00075);
+    assert.equal(checks.unpriced_events,2);
   } finally {await c.close();await server.stop();}
 });
