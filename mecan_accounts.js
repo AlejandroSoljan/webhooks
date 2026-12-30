@@ -1,6 +1,7 @@
 // Asisto | Cuentas de clientes Mecan | 2026-11-12
 'use strict';
 const crypto=require('crypto'),{promisify}=require('util'),scrypt=promisify(crypto.scrypt);
+const {platform,sessionTag,recordAccess}=require('./app_center_users');
 const {RESET_URL}=require('./msm_wweb');
 const validPassword=p=>typeof p==='string'&&p.length>=8&&p.length<=128&&!!p.trim();
 const sha=s=>crypto.createHash('sha256').update(s).digest('hex');
@@ -13,7 +14,7 @@ function mailer(){const nodemailer=require('nodemailer');const host=process.env.
 function mountMecanAccounts(app,{getDb,sendMail,sendWhatsApp,centralOnly=true,enabled=()=>process.env.MECAN_ACCOUNTS_ENABLED!=='false',verificationEnabled=()=>process.env.MECAN_EMAIL_VERIFY_ENABLED==='true',whatsappVerificationEnabled=()=>process.env.MECAN_WHATSAPP_VERIFY_ENABLED==='true'}={}){
  if(app.locals.mecanAccountsMounted)return;app.locals.mecanAccountsMounted=true;
  const base='/api/mecan-account',origin='https://asistobot.com.ar',cookie='__Host-mecan_account';let initialized;
- async function dbReady(){const db=await getDb();if(centralOnly&&db.databaseName!=='Cluster0')throw Error('central_database_required');if(!initialized)initialized=Promise.all([db.collection('mecan_accounts').createIndex({email:1},{unique:true}),db.collection('mecan_accounts').createIndex({expiresAt:1},{expireAfterSeconds:0}),db.collection('mecan_account_sessions').createIndex({cookieHash:1},{sparse:true}),...['mecan_account_sessions','mecan_account_challenges','mecan_account_limits'].map(c=>db.collection(c).createIndex({expiresAt:1},{expireAfterSeconds:0}))]).catch(e=>{initialized=null;throw e;});await initialized;return db;}
+ async function dbReady(){const db=await getDb();if(centralOnly&&db.databaseName!=='Cluster0')throw Error('central_database_required');if(!initialized)initialized=Promise.all([db.collection('mecan_accounts').createIndex({email:1},{unique:true}),db.collection('mecan_accounts').createIndex({expiresAt:1},{expireAfterSeconds:0}),db.collection('mecan_account_sessions').createIndex({cookieHash:1},{sparse:true}),db.collection('mecan_account_events').createIndex({tenantId:1,accountId:1,at:-1}),...['mecan_account_events','mecan_account_sessions','mecan_account_challenges','mecan_account_limits'].map(c=>db.collection(c).createIndex({expiresAt:1},{expireAfterSeconds:0}))]).catch(e=>{initialized=null;throw e;});await initialized;return db;}
  const wrap=fn=>async(req,res)=>{res.set('Cache-Control','no-store');try{if(!enabled())return res.status(503).json({error:'El registro estará disponible próximamente.'});await fn(req,res,await dbReady());}catch(e){console.error('[mecan-account]',e.code===11000?'duplicate':e.name);res.status(503).json({error:'No pudimos completar la operación. Intentá nuevamente.'});}};
  app.use(base,require('express').json({limit:'8kb'}),(req,res,next)=>{if(req.method!=='GET'&&req.headers.origin!==origin)return res.status(403).json({error:'Origen no permitido.'});next();});
  async function limit(db,key,max,windowMs){const bucket=Math.floor(Date.now()/windowMs),id=sha(key+':'+bucket);const d=await db.collection('mecan_account_limits').findOneAndUpdate({_id:id},{$inc:{count:1},$setOnInsert:{expiresAt:new Date((bucket+2)*windowMs)}},{upsert:true,returnDocument:'after'});return d.count<=max;}
@@ -44,16 +45,18 @@ function mountMecanAccounts(app,{getDb,sendMail,sendWhatsApp,centralOnly=true,en
   const s=await sessions(db).findOne({...query,expiresAt:{$gt:new Date()}});
   const ref=req.headers['x-mecan-device'];
   if(!s||(ref&&(!deviceRef(ref)||deviceId(ref)!==s._id)))return null;
+  req.mecanSession=s;
   return db.collection('mecan_accounts').findOne(ownerFilter(s));
  }
- async function grant(req,res,db,account){
+ async function grant(req,res,db,account,event='login'){
   const accountId=account._id,sessionVersion=account.sessionVersion??null;
   await db.collection('mecan_accounts').updateOne({_id:accountId},{$set:{lastActiveAt:new Date(),expiresAt:new Date(Date.now()+365*86400000)}});
   const raw=token(),expiresAt=new Date(Date.now()+30*86400000);
   const publicKey=req.body?.deviceKey;
   const ref=readPublicKey(publicKey)?token():null;
   const binding=ref?{_id:deviceId(ref),publicKey,cookieHash:sha(raw)}:{_id:sha(raw)};
-  await sessions(db).insertOne({...binding,accountId,sessionVersion,expiresAt});
+  await sessions(db).insertOne({...binding,accountId,sessionVersion,expiresAt,tenantId:'MCN',startedAt:new Date(),platform:platform(req)});
+  await recordAccess(db,accountId,event,req);
   if(ref)res.set('X-Mecan-Device',ref);
   setSessionCookie(res,raw,expiresAt);
  }
@@ -82,11 +85,12 @@ function mountMecanAccounts(app,{getDb,sendMail,sendWhatsApp,centralOnly=true,en
   const raw=token();
   const restored=await sessions(db).updateOne(live(),{$set:{cookieHash:sha(raw)},$unset:{resumeHash:'',resumeUntil:''}});
   if(!restored.modifiedCount)return deny();
+  await recordAccess(db,s.accountId,'resume',req);
   setSessionCookie(res,raw,s.expiresAt);
   res.json({ok:true});
  }));
  const profile=a=>({name:a.name,email:a.email,phone:a.phone,emailVerified:!!a.emailVerifiedAt,phoneVerified:!!a.phoneVerifiedAt,promotions:!!a.promotions,features:a.features||[]});
- app.get(base+'/me',wrap(async(req,res,db)=>{const a=await session(req,db);if(a)await db.collection('mecan_accounts').updateOne({_id:a._id},{$set:{lastActiveAt:new Date(),expiresAt:new Date(Date.now()+365*86400000)}});res.json({account:a?profile(a):null,recovery:recoveryChannels(),verification:{email:verificationEnabled(),whatsapp:whatsappVerificationEnabled()}});}));
+ app.get(base+'/me',wrap(async(req,res,db)=>{const a=await session(req,db);if(a)await db.collection('mecan_accounts').updateOne({_id:a._id},{$set:{lastActiveAt:new Date(),expiresAt:new Date(Date.now()+365*86400000)}});if(a)await recordAccess(db,a._id,'profile',req);res.json({account:a?profile(a):null,recovery:recoveryChannels(),verification:{email:verificationEnabled(),whatsapp:whatsappVerificationEnabled()}});}));
  const {normalizeRecipient}=require('./mecan_whatsapp_verification');
  async function requestCode(db,res,recipient,details){
   if(typeof sendWhatsApp!=='function')return res.status(503).json({error:'La verificación por WhatsApp no está disponible en este momento.'});
@@ -126,7 +130,7 @@ function mountMecanAccounts(app,{getDb,sendMail,sendWhatsApp,centralOnly=true,en
    }
    return requestCode(db,res,recipient,{purpose:'register_whatsapp',email:address,name,passwordHash:await passwordHash(password),promotions:false,privacyVersion:'2026-11-12',consentedAt:new Date()});
   }
-  if(!verificationEnabled()){const a={_id:crypto.randomUUID(),email:address,name,phone,passwordHash:await passwordHash(password),promotions:req.body.promotions===true,privacyVersion:'2026-11-12',consentedAt:new Date(),createdAt:new Date(),emailVerifiedAt:null,phoneVerifiedAt:null,features:[],expiresAt:new Date(Date.now()+365*86400000)};try{await db.collection('mecan_accounts').insertOne(a);}catch(e){if(e.code===11000)return res.status(409).json({error:'No se pudo registrar ese correo. Si ya tenés una cuenta, ingresá o recuperá tu contraseña.'});throw e;}await grant(req,res,db,a);return res.json({account:profile(a)});}
+  if(!verificationEnabled()){const a={_id:crypto.randomUUID(),email:address,name,phone,passwordHash:await passwordHash(password),promotions:req.body.promotions===true,privacyVersion:'2026-11-12',consentedAt:new Date(),createdAt:new Date(),emailVerifiedAt:null,phoneVerifiedAt:null,features:[],expiresAt:new Date(Date.now()+365*86400000)};try{await db.collection('mecan_accounts').insertOne(a);}catch(e){if(e.code===11000)return res.status(409).json({error:'No se pudo registrar ese correo. Si ya tenés una cuenta, ingresá o recuperá tu contraseña.'});throw e;}await grant(req,res,db,a,'register');return res.json({account:profile(a)});}
   const raw=token(),code=String(crypto.randomInt(100000,1000000)),exists=await db.collection('mecan_accounts').findOne({email:address});
   if(!exists){const send=sendMail||mailer();await db.collection('mecan_account_challenges').insertOne({_id:sha(raw),purpose:'register',email:address,name,phone,passwordHash:await passwordHash(password),promotions:req.body.promotions===true,privacyVersion:'2026-11-12',consentedAt:new Date(),codeHash:sha(raw+':'+code),attempts:0,createdAt:new Date(),expiresAt:new Date(Date.now()+600000)});await send(address,code,'register');}
   res.json({challenge:raw,message:'Si el correo puede registrarse, recibirás un código. Si ya tenés cuenta, ingresá o recuperá tu contraseña.'});
@@ -156,12 +160,16 @@ function mountMecanAccounts(app,{getDb,sendMail,sendWhatsApp,centralOnly=true,en
   }
   const a={_id:crypto.randomUUID(),expiresAt:new Date(Date.now()+365*86400000),email:c.email,name:c.name,phone:c.phone,passwordHash:c.passwordHash,promotions:c.promotions,privacyVersion:c.privacyVersion,consentedAt:c.consentedAt,...(c.purpose==='register_whatsapp'?{phoneVerifiedAt:new Date()}:{emailVerifiedAt:new Date()}),createdAt:new Date(),features:[]};
   try{await db.collection('mecan_accounts').insertOne(a);}catch(e){if(e.code===11000)return res.status(409).json({error:'Ya existe una cuenta con ese correo. Ingresá o recuperá tu contraseña.'});throw e;}
-  await grant(req,res,db,a);res.json({account:profile(a)});
+  await grant(req,res,db,a,'register');res.json({account:profile(a)});
  }));
  app.post(base+'/login',wrap(async(req,res,db)=>{const address=email(req.body.email),password=req.body.password;if(typeof password!=='string'||password.length>128)return res.sendStatus(400);if(!await limit(db,'login-ip:'+req.ip,30,900000)||!await limit(db,'login-mail:'+address,10,900000))return res.status(429).json({error:'Esperá unos minutos antes de intentar nuevamente.'});const a=await db.collection('mecan_accounts').findOne({email:address,expiresAt:{$gt:new Date()}});const ok=await passwordMatches(password,a?.passwordHash||('dummy:'+Buffer.alloc(64).toString('hex')));if(!a||!ok)return res.status(401).json({error:'Correo o contraseña incorrectos.'});await grant(req,res,db,a);res.json({account:profile(a)});}));
  app.post(base+'/logout',wrap(async(req,res,db)=>{
   const query=cookieFilter(req);
-  if(query)await sessions(db).deleteOne(query);
+  const ended=query&&await sessions(db).findOneAndDelete(query);
+  if(ended){
+   await unlink(db,ended.accountId,{$or:[{accountSessionTag:sessionTag(ended)},{accountSessionTag:{$exists:false}}]});
+   await recordAccess(db,ended.accountId,'logout',req);
+  }
   res.clearCookie(cookie,{secure:true,httpOnly:true,sameSite:'lax',path:'/'});
   res.json({ok:true});
  }));
@@ -235,12 +243,26 @@ function mountMecanAccounts(app,{getDb,sendMail,sendWhatsApp,centralOnly=true,en
   if(!updated.modifiedCount)return invalid();
   await Promise.all([
    db.collection('mecan_account_sessions').deleteMany({accountId:a._id,sessionVersion:{$ne:sessionVersion}}),
+   unlink(db,a._id),
    pending.deleteMany({purpose:'password_link',accountId:a._id,credentialVersion:c.credentialVersion})
   ]).catch(()=>console.error('[mecan-account] reset_cleanup_failed'));
   res.json({ok:true});
  }));
- app.post(base+'/link-device',wrap(async(req,res,db)=>{const a=await session(req,db);if(!a)return res.sendStatus(401);const installId=clean(req.body.installId,120),pushToken=clean(req.body.pushToken,500);if(!installId||!pushToken)return res.sendStatus(400);const result=await db.collection('customer_app_devices').updateOne({tenantId:'MCN',installId,pushToken,disabled:{$ne:true}},{$set:{accountId:a._id,accountLinkedAt:new Date()}});if(!result.matchedCount)return res.sendStatus(403);res.json({ok:true});}));
- app.post(base+'/delete',wrap(async(req,res,db)=>{const a=await session(req,db);if(!a)return res.sendStatus(401);if(!await limit(db,'delete:'+req.ip,5,900000))return res.sendStatus(429);const password=req.body.password;if(typeof password!=='string'||password.length>128||req.body.confirm!==true||!await passwordMatches(password,a.passwordHash))return res.status(400).json({error:'Confirmá la eliminación con tu contraseña.'});await db.collection('mecan_account_sessions').deleteMany({accountId:a._id});await db.collection('customer_app_devices').updateMany({tenantId:'MCN',accountId:a._id},{$unset:{accountId:'',accountLinkedAt:''}});await db.collection('mecan_account_challenges').deleteMany({$or:[{email:a.email},{accountId:a._id}]});await db.collection('mecan_accounts').deleteOne({_id:a._id});res.clearCookie(cookie,{secure:true,httpOnly:true,sameSite:'lax',path:'/'});res.json({ok:true});}));
+ function unlink(db,accountId,extra={}){
+  return db.collection('customer_app_devices').updateMany({tenantId:'MCN',accountId,...extra},
+   {$unset:{accountId:'',accountLinkedAt:'',accountSessionTag:''}});
+ }
+ app.post(base+'/link-device',wrap(async(req,res,db)=>{
+  const a=await session(req,db);if(!a)return res.sendStatus(401);
+  const installId=clean(req.body.installId,120),pushToken=clean(req.body.pushToken,500);
+  if(!installId||!pushToken)return res.sendStatus(400);
+  const result=await db.collection('customer_app_devices').updateOne({tenantId:'MCN',installId,pushToken,disabled:{$ne:true}},
+   [{$set:{accountId:a._id,accountSessionTag:sessionTag(req.mecanSession),
+    accountLinkedAt:{$cond:[{$eq:['$accountId',a._id]},{$ifNull:['$accountLinkedAt','$$NOW']},'$$NOW']}}}]);
+  if(!result.matchedCount)return res.sendStatus(403);
+  res.json({ok:true});
+ }));
+ app.post(base+'/delete',wrap(async(req,res,db)=>{const a=await session(req,db);if(!a)return res.sendStatus(401);if(!await limit(db,'delete:'+req.ip,5,900000))return res.sendStatus(429);const password=req.body.password;if(typeof password!=='string'||password.length>128||req.body.confirm!==true||!await passwordMatches(password,a.passwordHash))return res.status(400).json({error:'Confirmá la eliminación con tu contraseña.'});await db.collection('mecan_account_sessions').deleteMany({accountId:a._id});await unlink(db,a._id);await db.collection('mecan_account_events').deleteMany({tenantId:'MCN',accountId:a._id});await db.collection('mecan_account_challenges').deleteMany({$or:[{email:a.email},{accountId:a._id}]});await db.collection('mecan_accounts').deleteOne({_id:a._id});res.clearCookie(cookie,{secure:true,httpOnly:true,sameSite:'lax',path:'/'});res.json({ok:true});}));
  app.get('/customer-app/MCN/account',(req,res)=>{if(req.hostname!=='asistobot.com.ar')return res.redirect(origin+'/customer-app/MCN/account');res.set('Cache-Control','no-store').sendFile(require('path').join(__dirname,'mecan_account.html'));});
 }
 module.exports={mountMecanAccounts,passwordHash,passwordMatches,mailer};

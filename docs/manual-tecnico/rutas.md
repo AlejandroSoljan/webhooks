@@ -76,9 +76,11 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/api/customer-app/:tenant/presence/:sessionId/status` | [customer_queue.js:173](../../customer_queue.js#L173) | `, wrap(async (req, res) => {` |
 | GET | `/api/customer-app/:tenant/queue` | [customer_queue.js:219](../../customer_queue.js#L219) | `, state);` |
 | GET | `/api/customer-app/:tenant/tickets/:id` | [customer_queue.js:350](../../customer_queue.js#L350) | `, wrap(async (req, res) => {` |
-| GET | `/api/customer-notifications/:tenant/center/devices/:id` | [app_center.js:41](../../app_center.js#L41) | `,guard,access,wrap(async(req,res)=>{` |
+| GET | `/api/customer-notifications/:tenant/center/devices/:id` | [app_center.js:43](../../app_center.js#L43) | `,guard,access,wrap(async(req,res)=>{` |
 | GET | `/api/customer-notifications/:tenant/center/summary` | [app_activity_summary.js:5](../../app_activity_summary.js#L5) | `,guard,access,wrap(async(req,res)=>{` |
-| GET | `/api/customer-notifications/:tenant/center` | [app_center.js:30](../../app_center.js#L30) | `,guard,access,wrap(async(req,res)=>{` |
+| GET | `/api/customer-notifications/:tenant/center/users/:id` | [app_center_users.js:114](../../app_center_users.js#L114) | `,guard,access,protect,wrap(async(req,res)=>{` |
+| GET | `/api/customer-notifications/:tenant/center/users` | [app_center_users.js:112](../../app_center_users.js#L112) | `,guard,access,protect,directory);` |
+| GET | `/api/customer-notifications/:tenant/center` | [app_center.js:32](../../app_center.js#L32) | `,guard,access,wrap(async(req,res)=>{` |
 | GET | `/api/customer-notifications/:tenant` | [customer_notifications.js:15](../../customer_notifications.js#L15) | `,requireAuth,async(req,res)=>{try{const t=tenant(req.params.tenant);if(!t&#124;&#124;!canUse(req,t))return res` |
 | GET | `/api/customer-notifications/:tenant` | [deploy/patch-notification-devices.cjs:7](../../deploy/patch-notification-devices.cjs#L7) | `,", "app.post('/api/customer-notifications/:tenant',",'async function firebaseSender(){']){` |
 | GET | `/api/ext/ayuda/playlists/:id` | [help_playlists.js:102](../../help_playlists.js#L102) | `, requireAccess, (req, res) => handle(req, res, false));` |
@@ -167,7 +169,7 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/contact-control` | [src/support/extension.js:280](../../src/support/extension.js#L280) | `, route(async (req, s, scope) => {` |
 | GET | `/customer-app/:tenant/` | [customer_queue.js:114](../../customer_queue.js#L114) | ` + mode, wrap(async (req, res) => {` |
 | GET | `/customer-app/:tenant` | [customer_app_web.js:141](../../customer_app_web.js#L141) | `, (req, res) => { const t = tenant(req.params.tenant); if (!t) return res.status(400).send("Dominio inválido")` |
-| GET | `/customer-app/MCN/account` | [mecan_accounts.js:244](../../mecan_accounts.js#L244) | `,(req,res)=>{if(req.hostname!=='asistobot.com.ar')return res.redirect(origin+'/customer-app/MCN/account');res.` |
+| GET | `/customer-app/MCN/account` | [mecan_accounts.js:266](../../mecan_accounts.js#L266) | `,(req,res)=>{if(req.hostname!=='asistobot.com.ar')return res.redirect(origin+'/customer-app/MCN/account');res.` |
 | GET | `/customer-app/download/android` | [customer_app_web.js:140](../../customer_app_web.js#L140) | `, (_req, res) => res.download(require('path').join(__dirname, 'Asisto-1.1.7.apk'), 'Asisto-1.1.7.apk'));` |
 | GET | `/drafts/:id/evidence` | [src/support/routes.js:63](../../src/support/routes.js#L63) | `, route((req, s, scope) => s.evidence(scope, req.params.id)));` |
 | GET | `/drafts/:id/mail` | [src/support/extension.js:92](../../src/support/extension.js#L92) | `, route(async (req,s,scope) => { const row = await rowFor(req,s,scope); return mailFactory(s).history(scope,ro` |
@@ -199,7 +201,7 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/qr/:tenant/:codigo` | [qr_product_web.js:1520](../../qr_product_web.js#L1520) | `, async (req, res) => {` |
 | GET | `/qr/:tenant` | [qr_product_web.js:1503](../../qr_product_web.js#L1503) | `, async (req, res) => {` |
 | GET | `/r` | [web_access_stats.js:501](../../web_access_stats.js#L501) | `, async (req, res) => {` |
-| GET | `/recuperar-mecan` | [mecan_accounts.js:169](../../mecan_accounts.js#L169) | `,(req,res)=>{` |
+| GET | `/recuperar-mecan` | [mecan_accounts.js:177](../../mecan_accounts.js#L177) | `,(req,res)=>{` |
 | GET | `/request/:code` | [src/support/devices.js:83](../../src/support/devices.js#L83) | `, route(async (req, s) => {` |
 | GET | `/resto/:tenant/:token` | [restaurant.js:86](../../restaurant.js#L86) | `, async (req, res) => {` |
 | GET | `/resto/image/:id` | [restaurant_image.js:27](../../restaurant_image.js#L27) | `, async (req, res) => {` |
@@ -211,8 +213,8 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/sitemap.xml` | [auth_ui.js:3596](../../auth_ui.js#L3596) | `, (req, res) => {` |
 | GET | `/sitemap.xml` | [endpoint.js:2390](../../endpoint.js#L2390) | `, (_req, res) => {` |
 | GET | `/static/app-activity-chart.js` | [app_activity_summary.js:4](../../app_activity_summary.js#L4) | `,guard,(_q,r)=>r.type('js').sendFile(require('path').join(__dirname,'app_activity_chart.js')));` |
-| GET | `/static/app-center-client.js` | [app_center.js:77](../../app_center.js#L77) | `,(_req,res)=>res.type('js').sendFile(require('path').join(__dirname,'app_center_client.js')));` |
-| GET | `/static/app-center-panel.js` | [app_center.js:78](../../app_center.js#L78) | `,guard,(_req,res)=>res.type('js').sendFile(require('path').join(__dirname,'app_center_panel.js')));` |
+| GET | `/static/app-center-client.js` | [app_center.js:86](../../app_center.js#L86) | `,(_req,res)=>res.type('js').sendFile(require('path').join(__dirname,'app_center_client.js')));` |
+| GET | `/static/app-center-panel.js` | [app_center.js:87](../../app_center.js#L87) | `,guard,(_req,res)=>res.type('js').sendFile(require('path').join(__dirname,'app_center_panel.js')));` |
 | GET | `/static/mecan-account-nav.js` | [app_center.js:21](../../app_center.js#L21) | `,(_q,res)=>res.type('js').sendFile(require('path').join(__dirname,'mecan_account_nav.js')));` |
 | GET | `/status/lock` | [app_asisto_ws.js:752](../../app_asisto_ws.js#L752) | `, requireStatusToken, async (req, res) => {` |
 | GET | `/status/qr` | [app_asisto_ws.js:757](../../app_asisto_ws.js#L757) | `, requireStatusToken, async (req, res) => {` |
@@ -228,7 +230,7 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/webhook` | [src/whatsapp/webhook.routes.js:52](../../src/whatsapp/webhook.routes.js#L52) | `, async (req, res) => {` |
 | GET | `/webhooks/mercadopago/subscriptions/return` | [billing_subscriptions.js:119](../../billing_subscriptions.js#L119) | `, (_req, res) => res.type('html').send('<!doctype html><html lang="es"><meta charset="utf-8"><title>Asisto · M` |
 | GET | `/whatsapp/session` | [src/support/extension.js:81](../../src/support/extension.js#L81) | `, route((req, s, scope) => whatsappSession(s, scope)));` |
-| PATCH | `/api/customer-notifications/:tenant/center/devices/:id` | [app_center.js:46](../../app_center.js#L46) | `,guard,access,json,wrap(async(req,res)=>{` |
+| PATCH | `/api/customer-notifications/:tenant/center/devices/:id` | [app_center.js:48](../../app_center.js#L48) | `,guard,access,json,wrap(async(req,res)=>{` |
 | PATCH | `/api/customer-notifications/:tenant/devices/:installId` | [customer_notifications.js:16](../../customer_notifications.js#L16) | `,requireAuth,notificationJson,async(req,res)=>{const t=tenant(req.params.tenant);if(!t&#124;&#124;!canUse(req,` |
 | PATCH | `/api/ext/ayuda/playlists/:id` | [help_playlists.js:103](../../help_playlists.js#L103) | `, requireAccess, json, (req, res) => handle(req, res, false, 'edit'));` |
 | PATCH | `/api/ext/help/playlists/:id` | [help_playlists.js:108](../../help_playlists.js#L108) | `, requireAccess, json, (req, res) => handle(req, res, false, 'edit'));` |
@@ -269,7 +271,7 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | POST | `/api/customer-app-admin/:tenant/settings` | [customer_queue.js:193](../../customer_queue.js#L193) | `, wrap(async (req, res) => {` |
 | POST | `/api/customer-app-admin/:tenant/tickets/:id/cancel` | [customer_queue.js:259](../../customer_queue.js#L259) | `, wrap(async (req, res) => {` |
 | POST | `/api/customer-app-admin/:tenant/tickets/:id/print` | [customer_queue.js:276](../../customer_queue.js#L276) | `, wrap(async (req, res) => {` |
-| POST | `/api/customer-app/:tenant/activity` | [app_center.js:66](../../app_center.js#L66) | `,json,wrap(async(req,res)=>{` |
+| POST | `/api/customer-app/:tenant/activity` | [app_center.js:75](../../app_center.js#L75) | `,json,wrap(async(req,res)=>{` |
 | POST | `/api/customer-app/:tenant/devices` | [customer_app_web.js:143](../../customer_app_web.js#L143) | `, async (req,res)=>{ try{const t=tenant(req.params.tenant),installId=clean(req.body.installId,120),pushToken=c` |
 | POST | `/api/customer-app/:tenant/presence/checkin` | [customer_queue.js:161](../../customer_queue.js#L161) | `, wrap(async (req, res) => {` |
 | POST | `/api/customer-app/:tenant/tickets/:id/cancel` | [customer_queue.js:359](../../customer_queue.js#L359) | `, wrap(async (req, res) => {` |
@@ -278,7 +280,8 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | POST | `/api/customer-app/:tenant/tickets/:id/handoff` | [deploy/mecan-install/patch-runtime.cjs:25](../../deploy/mecan-install/patch-runtime.cjs#L25) | `, wrap(async (req, res) => {", "  app.post('/api/customer-app/:tenant/tickets/:id/handoff', wrap(async (req, r` |
 | POST | `/api/customer-app/:tenant/tickets/:id/handoff` | [deploy/mecan-install/patch-runtime.cjs:25](../../deploy/mecan-install/patch-runtime.cjs#L25) | `, wrap(async (req, res) => {\n    const expiresAt = new Date(Date.now() + handoffDuration(req.body?.purpose));` |
 | POST | `/api/customer-app/:tenant/tickets` | [customer_queue.js:221](../../customer_queue.js#L221) | `, wrap(async (req, res) => {` |
-| POST | `/api/customer-notifications/:tenant/center/send` | [app_center.js:50](../../app_center.js#L50) | `,guard,access,json,wrap(async(req,res)=>{` |
+| POST | `/api/customer-notifications/:tenant/center/send` | [app_center.js:52](../../app_center.js#L52) | `,guard,access,json,wrap(async(req,res)=>{` |
+| POST | `/api/customer-notifications/:tenant/center/users/search` | [app_center_users.js:113](../../app_center_users.js#L113) | `,guard,access,protect,require('express').json({limit:'2kb'}),directory);` |
 | POST | `/api/customer-notifications/:tenant` | [customer_notifications.js:17](../../customer_notifications.js#L17) | `,requireAuth,notificationJson,async(req,res)=>{const t=tenant(req.params.tenant);if(!t&#124;&#124;!canUse(req,` |
 | POST | `/api/customer-notifications/:tenant` | [deploy/patch-notification-devices.cjs:7](../../deploy/patch-notification-devices.cjs#L7) | `,",'async function firebaseSender(){']){` |
 | POST | `/api/ext/ayuda/chat-web` | [help_tool.js:2344](../../help_tool.js#L2344) | `, json, async (req, res) => {` |
