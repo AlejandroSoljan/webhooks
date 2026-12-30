@@ -296,6 +296,10 @@ Configurar fuente comercial, autenticación, mapeo de código/precio/stock e ide
 
 Configurar secciones, vendedores/puestos y acceso; verificar servicio escritor para evitar dos motores operando la misma cola. Kiosco, operador y display son pantallas diferentes. El modo claro/oscuro del operador no implica modificar el kiosco.
 
+### Avisos de Mecan para iPhone
+
+La versión iOS 1.0.2 registra la instalación autorizada en Dispositivos y la vincula a Usuarios al abrir Mi cuenta con sesión vigente. El [manual de avisos de iPhone](../ios-mecan/README.md) describe los contratos de registro, permisos, apertura, firma y validación. La actualización se distribuye por App Store sin cambiar los servicios del turnero.
+
 ### Conversaciones de Asisto y registro de Mecan por WhatsApp
 
 El [manual de WhatsApp de Asisto y altas de Mecan](ASISTO_MSM.md) documenta los avisos a administración, los permisos y el historial compartido de MSM. Detalla el registro de MCN desde Android y iPhone, la verificación del teléfono, la operación del agente, la retención y las pruebas. Las opciones de bandeja y verificación se activan por separado y empiezan apagadas.
