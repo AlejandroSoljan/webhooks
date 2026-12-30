@@ -146,7 +146,12 @@ test('Mis consumos sin sesión controla cada consulta, comparación y archivo po
   const direct=await fetch(publicUrl('?tenantId=aaa&apiKey='+key),{redirect:'manual'});
   assert.equal(direct.status,303);
   assert.equal(direct.headers.get('location'),issued.path);
-  assert.equal((await fetch(publicUrl('?dominio=CCC&key='+key))).status,403);
+  const denied=await fetch(publicUrl('?dominio=CCC&key='+key));
+  assert.equal(denied.status,403);
+  assert.match(denied.headers.get('content-type'),/text\/html/);
+  const deniedHtml=await denied.text();
+  assert.match(deniedHtml,/No pudimos validar el acceso/);
+  assert.ok(!deniedHtml.includes(key));
   const get=(q='',headers={})=>fetch(publicUrl('/datos?dominio=AAA'+q),{headers:{'x-api-key':key,...headers},redirect:'manual'});
   assert.equal((await fetch(publicUrl('/datos?dominio=AAA'))).status,403);
   assert.equal((await get('',{'x-api-key':'x'.repeat(43)})).status,403);
@@ -174,6 +179,54 @@ test('Mis consumos sin sesión controla cada consulta, comparación y archivo po
   assert.equal((await get('',next)).status,200);
   assert.equal((await configure('revoke',2)).status,200);
   assert.equal((await get('&format=pdf',next)).status,403);
+});
+
+test('usa la key ya configurada, incluso repetida, sin copiarla a la URL final ni cruzar titulares',async t=>{
+  const old=process.env.AUTH_COOKIE_SECRET;
+  process.env.AUTH_COOKIE_SECRET=require('node:crypto').randomBytes(32).toString('hex');
+  const key='Ejemplo &+#?=ñ';
+  const owners=['AAA','CCC','BBB'];
+  const config=db.collection('tenant_config');
+  const links=db.collection('billing_web_links');
+  const before=await links.find({}).toArray();
+  t.after(async()=>{
+    if(old===undefined) delete process.env.AUTH_COOKIE_SECRET; else process.env.AUTH_COOKIE_SECRET=old;
+    await config.updateMany({_id:{$in:owners}},{$unset:{key:1}});
+  });
+  await config.updateMany({_id:{$in:owners}},{$set:{key}});
+  const open=(id,k=key,field='apiKey')=>fetch(new URL('/mis-consumos?tenantId='+id+'&'+field+'='+encodeURIComponent(k),url),{redirect:'manual'});
+  const read=(id,k,extra='')=>fetch(new URL('/mis-consumos/datos?dominio='+id+extra,url),{headers:{'X-API-Key':k},redirect:'manual'});
+  const a=await open('aaa'),c=await open('CCC',key,'key');
+  assert.equal(a.status,303);assert.equal(c.status,303);
+  const path=a.headers.get('location');
+  assert.ok(!path.includes(encodeURIComponent(key)));
+  const extract=path=>new URLSearchParams(new URL(path,url).hash.slice(1)).get('apiKey');
+  const proof=extract(path),other=extract(c.headers.get('location'));
+  assert.ok(proof && other && proof!==other);
+  assert.equal((await open('BBB')).status,403);
+  assert.equal((await open('AAA','')).status,403);
+  assert.equal((await open('AAA',key+'x')).status,403);
+  assert.equal((await open('FFF')).status,403);
+  assert.equal((await open('AAA&dominio=CCC')).status,403);
+  const status=await request('/link/AAA','root',{method:'POST',headers:{'Content-Type':'application/json','X-Asisto-Billing':'1'},body:'{"action":"status"}'});
+  const link=await status.json();
+  assert.equal(link.domainKey,true);assert.equal(link.path,path);
+  assert.ok(!JSON.stringify(link).includes(key));
+  const reportA=await (await read('AAA',proof,'&compare=1')).json();
+  assert.deepEqual(reportA.rows.map(r=>r.owner),['AAA']);
+  assert.deepEqual(reportA.previous.rows.map(r=>r.owner),['AAA']);
+  assert.equal((await (await read('CCC',other)).json()).rows[0].owner,'CCC');
+  for(const extra of ['','&format=pdf','&compare=1&format=xlsx']){
+    assert.equal((await read('CCC',proof,extra)).status,403);
+    assert.equal((await read('AAA',proof,extra)).status,200);
+  }
+  assert.equal((await config.findOne({_id:'AAA'})).key,key);
+  assert.deepEqual(await links.find({}).toArray(),before);
+  await config.updateOne({_id:'AAA'},{$set:{key:'abcd'}});
+  assert.equal((await read('AAA',proof)).status,403);
+  assert.equal((await open('AAA')).status,403);
+  assert.equal((await read('AAA','abcd')).status,200);
+  assert.equal((await read('CCC',other)).status,200);
 });
 
 test('periodos vencidos y montos inválidos se rechazan, mínimo cero se conserva y se detectan ediciones simultáneas',async()=>{

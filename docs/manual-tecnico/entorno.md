@@ -20,7 +20,7 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `ASISTO_OPENAI_API_KEY` | [fleteros_viajes_panel.js:1000](../../fleteros_viajes_panel.js#L1000) |
 | `AUDIO_CACHE_TTL_MS` | [logic.js:29](../../logic.js#L29) |
 | `AUTH_COOKIE_NAME` | [auth_ui.js:28](../../auth_ui.js#L28) |
-| `AUTH_COOKIE_SECRET` | [auth_ui.js:29](../../auth_ui.js#L29); [src/support/crypto.js:31](../../src/support/crypto.js#L31); [src/support/crypto.js:43](../../src/support/crypto.js#L43) |
+| `AUTH_COOKIE_SECRET` | [auth_ui.js:29](../../auth_ui.js#L29); [billing_web_links.js:37](../../billing_web_links.js#L37); [src/support/crypto.js:31](../../src/support/crypto.js#L31); [src/support/crypto.js:43](../../src/support/crypto.js#L43) |
 | `AUTO_UPDATE_BRANCH` | [app_asisto_ws.js:187](../../app_asisto_ws.js#L187) |
 | `AUTO_UPDATE_CHECK_EVERY_MS` | [app_asisto_ws.js:188](../../app_asisto_ws.js#L188) |
 | `AUTO_UPDATE_ENABLED` | [app_asisto_ws.js:184](../../app_asisto_ws.js#L184) |
