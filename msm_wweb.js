@@ -4,6 +4,7 @@ const { effectiveSessionState } = require('./wweb_phone_access');
 
 const MSM_TENANT = 'MSM';
 const OTP_PREFIX = 'Mecan: tu código para verificar el teléfono es ';
+const RESET_URL = 'https://asistobot.com.ar/recuperar-mecan#';
 const PAGE = '/admin/inbox/asisto';
 const ALERT = 'Asisto · Nuevo mensaje de WhatsApp\nAbrí la conversación privada:\nhttps://asistobot.com.ar' + PAGE + '?chat=';
 const indexes = new WeakMap();
@@ -62,7 +63,7 @@ function action(channel, to, text, requestedBy, now, lifetime) {
 }
 
 function isPrivateNotice(text) {
-  return typeof text === 'string' && (text.startsWith(OTP_PREFIX) || text.startsWith(ALERT));
+  return typeof text === 'string' && (text.startsWith(OTP_PREFIX) || text.startsWith(ALERT) || text.includes('/recuperar-mecan#'));
 }
 
 // El agente registra también sus envíos automáticos. Omitir el código y el enlace
@@ -83,11 +84,11 @@ async function claimAction(actions, numero, query, update, options) {
     { msmExpiresAt: { $exists: false } }, { msmExpiresAt: { $gt: now } },
   ] }] };
   const result = await actions.findOneAndUpdate(filter, update, { ...options, upsert: false });
-  if (result?.requestedBy === 'mecan_account_phone_verification') {
+  if (['mecan_account_phone_verification', 'mecan_account_password_reset'].includes(result?.requestedBy)) {
     await actions.updateOne({ _id: result._id, tenantId: MSM_TENANT, lockId: MSM_TENANT + ':' + numero },
       { $unset: { text: '', payload: '' } });
   }
   return result;
 }
 
-module.exports = { MSM_TENANT, OTP_PREFIX, PAGE, ALERT, senderNumber, msmChannel, readyActions, action, isPrivateNotice, protectAgentLog, claimAction };
+module.exports = { MSM_TENANT, OTP_PREFIX, RESET_URL, PAGE, ALERT, senderNumber, msmChannel, readyActions, action, isPrivateNotice, protectAgentLog, claimAction };
