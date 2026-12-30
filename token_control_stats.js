@@ -37,13 +37,13 @@ function esc(s) {
 function parseDateStart(raw) {
   const s = String(raw || "").trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  return new Date(`${s}T00:00:00.000Z`);
+  return new Date(`${s}T00:00:00.000-03:00`);
 }
 
 function parseDateEnd(raw) {
   const s = String(raw || "").trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  return new Date(`${s}T23:59:59.999Z`);
+  return new Date(`${s}T23:59:59.999-03:00`);
 }
 
 function parseBuenosAiresRange(from = "", to = "") {
@@ -371,6 +371,8 @@ function addCurrencyAmount(target = {}, currency, amount) {
 }
 
 async function buildApiMessageWindowBilling({
+  db: database,
+  scope,
   tenantId = "",
   from = "",
   to = "",
@@ -379,8 +381,9 @@ async function buildApiMessageWindowBilling({
   limit = 500,
   includeDetails = true
 } = {}) {
-  const db = await getDb();
+  const db = database || await getDb();
   const { match, safeTenant } = buildApiMessageWindowMatch({ tenantId, from, to });
+  if (scope) match.tenantId = { $in: scope };
 
   const noTypes = String(types || "").trim().toLowerCase() === "none";
   const noChannels = String(channels || "").trim().toLowerCase() === "none";
@@ -437,6 +440,10 @@ async function buildApiMessageWindowBilling({
         _id: { tenantId: "$tenantId", currency: "$currency" },
         windows: { $sum: 1 },
         messages: { $sum: { $ifNull: ["$messageCount", 0] } },
+        legacyCount: { $sum: { $cond: [
+          { $gt: [{ $size: { $cond: [{ $isArray: "$messages" }, "$messages", []] } }, 0] },
+          0, { $ifNull: ["$messageCount", 0] }
+        ] } },
         amount: { $sum: { $ifNull: ["$amount", 0] } },
         last_at: { $max: { $ifNull: ["$lastMessageAt", "$windowStartedAt"] } }
       }
@@ -446,8 +453,16 @@ async function buildApiMessageWindowBilling({
   // messageCount puede contener la misma escritura repetida por agentes de
   // distintas generaciones. Se cuenta el contenido único dentro de 10 s para
   // que "mensajes API" sea comparable con el registro real de WhatsApp.
+  // La tarifa pertenece a la apertura. Los mensajes de una ventana que cruza
+  // el día 20 pertenecen a la fecha en que efectivamente se enviaron.
+  const entryRange = match.windowStartedAt;
+  const messageMatch = { ...match };
+  if (entryRange) {
+    delete messageMatch.windowStartedAt;
+    messageMatch.$or = [{ windowStartedAt: entryRange }, { 'messages.at': entryRange }, { lastMessageAt: entryRange }];
+  }
   const uniqueApiMessageRows = await coll.aggregate([
-    { $match: match },
+    { $match: messageMatch },
     { $unwind: '$messages' },
     { $set: {
         __entryAt: { $ifNull: ['$messages.at', { $ifNull: ['$lastMessageAt', '$windowStartedAt'] }] },
@@ -456,6 +471,7 @@ async function buildApiMessageWindowBilling({
           { $ifNull: ['$contact', ''] }, ':', { $ifNull: ['$messages.text', ''] }
         ] }
     } },
+    ...(entryRange ? [{ $match: { __entryAt: entryRange } }] : []),
     { $setWindowFields: {
         partitionBy: '$__entryKey', sortBy: { __entryAt: 1 },
         output: { __previousAt: { $shift: { output: '$__entryAt', by: -1, default: null } } }
@@ -515,6 +531,7 @@ async function buildApiMessageWindowBilling({
     ]
   };
   if (safeTenant) realMatch.tenantId = safeTenant;
+  if (scope) realMatch.tenantId = { $in: scope };
   const realAt = {};
   const realFrom = parseDateStart(from);
   const realTo = parseDateEnd(to);
@@ -620,7 +637,8 @@ async function buildApiMessageWindowBilling({
       byTenantMap.set(tenantKey, acc);
     }
     acc.windows += Number(row.windows || 0);
-    acc.messages = uniqueApiMessagesByTenant.get(tenantKey) || 0;
+    acc.legacyCount = (acc.legacyCount || 0) + Number(row.legacyCount || 0);
+    acc.messages = (uniqueApiMessagesByTenant.get(tenantKey) || 0) + acc.legacyCount;
     acc.realMessages += Number(row.messages || 0);
     addCurrencyAmount(acc.byCurrency, row?._id?.currency || "ARS", row.amount || 0);
     if (!acc.last_at || Date.parse(row.last_at || 0) > Date.parse(acc.last_at || 0)) {
@@ -628,6 +646,11 @@ async function buildApiMessageWindowBilling({
     }
   }
 
+  for (const [tenantId, messages] of uniqueApiMessagesByTenant) {
+    if (!byTenantMap.has(tenantId)) byTenantMap.set(tenantId, {
+      tenantId, messages, windows: 0, realMessages: 0, byCurrency: {}, last_at: null
+    });
+  }
   for (const [tenantKey, realRow] of realMessagesByTenant.entries()) {
     let acc = byTenantMap.get(tenantKey);
     if (!acc) {
@@ -710,6 +733,8 @@ async function buildApiMessageWindowBilling({
 
 
 async function buildTokenSummary({
+  db: database,
+  scope,
   tenantId = "",
   from = "",
   to = "",
@@ -717,9 +742,10 @@ async function buildTokenSummary({
   channels = "",
   isSuper = false
   } = {}) {
-  const db = await getDb();
-  const tenantIds = await resolveUsageTenantIds(db, tenantId);
-  const billingOwners = await loadBillingOwners(db);
+  const db = database || await getDb();
+  const tenantIds = scope || await resolveUsageTenantIds(db, tenantId);
+  if (scope && !scope.length) throw new Error('tenant_required');
+  const billingOwners = isSuper && !scope ? await loadBillingOwners(db) : {};
   const { match, safeTenant } = buildUsageMatch({ tenantId, tenantIds, from, to });
   const noTypes = String(types || "").trim().toLowerCase() === "none";
   const noChannels = String(channels || "").trim().toLowerCase() === "none";
@@ -1719,7 +1745,7 @@ function renderTokenControlPage(user, tenants = []) {
     timeZone: 'America/Argentina/Buenos_Aires', year: 'numeric', month: '2-digit', day: '2-digit'
   }).formatToParts(new Date()).filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
   const todayYmd = `${todayParts.year}-${todayParts.month}-${todayParts.day}`;
-  const monthStartYmd = `${todayParts.year}-${todayParts.month}-01`;
+  const monthStartYmd = require('./billing_cycles').periods().active.from;
   const tenantOptions = [...new Set((tenants || []).map(value => String(value || '').trim().toUpperCase()).filter(Boolean))].sort();
   return `<!doctype html>
 <html lang="es">
@@ -1802,11 +1828,12 @@ function renderTokenControlPage(user, tenants = []) {
     <div class="toolbar">
       <div>
         <h1 style="margin:0 0 4px">Control de Consumos</h1>
-        <div class="small">${isSuper ? 'Vista administrativa: costo real IA e importe final a cobrar.' : 'Consumo del dominio e importe.'}</div>
+        <div class="small">${isSuper ? 'Consumos sin mínimo. Para calcular el importe final usá Facturación.' : 'Consumo del dominio e importe.'}</div>
       </div>
       <div class="small">${isSuper ? 'Superadmin' : esc(String(user?.role || 'usuario'))} · dominio: <b>${esc(tenant)}</b></div>
       ${isSuper ? `<a class="btn2" href="/admin/billing">Suscripciones y cobros · preparación</a>` : ``}
     </div>
+    ${isSuper ? '<nav style="display:flex;gap:12px;align-items:center;margin:10px 0 16px"><strong>Consumos</strong><a class="btn2" href="/admin/token-control/billing">Facturación · 20 al 20</a></nav>' : ''}
 
     <div class="card">
       <div class="row">
@@ -1846,7 +1873,7 @@ function renderTokenControlPage(user, tenants = []) {
       </div>
       ${isSuper ? `
       <div class="kpi"><div class="t">Costo proveedor estimado</div><div class="v money" id="kpiRealCost">US$ 0</div></div>
-      <div class="kpi"><div class="t">Importe a cobrar</div><div class="v money" id="kpiBilledCost">US$ 0</div></div>` : `
+      <div class="kpi"><div class="t">Consumo sin mínimo</div><div class="v money" id="kpiBilledCost">US$ 0</div></div>` : `
       <div class="kpi"><div class="t">Eventos</div><div class="v" id="kpiEvents">0</div></div>
       <div class="kpi"><div class="t">Importe</div><div class="v money" id="kpiBilledCost">US$ 0</div></div>
       <div class="kpi"><div class="t">Último uso</div><div class="v" id="kpiLastUse" style="font-size:16px">-</div></div>`}
@@ -1885,7 +1912,7 @@ function renderTokenControlPage(user, tenants = []) {
         <table>
           <thead>
             ${isSuper ? `<tr>
-                <th>Cliente / dominio</th><th>Detalle por dominio</th><th>Conceptos a cobrar</th><th>Costo proveedor estimado</th><th>Total a cobrar en pesos</th><th>Estado</th><th></th>
+                <th>Cliente / dominio</th><th>Detalle por dominio</th><th>Conceptos a cobrar</th><th>Costo proveedor estimado</th><th>Consumo sin mínimo en pesos</th><th>Estado</th><th></th>
            </tr>` : `<tr>
               <th>Cliente / dominio</th><th>Detalle por dominio</th><th>Conceptos a cobrar</th><th>Total a cobrar en pesos</th><th>Estado</th><th></th>
             </tr>`}
@@ -2689,13 +2716,14 @@ function mountTokenControlRoutes(app, auth) {
 
   const requireAuth = auth.requireAuth;
   const requireTokenControlAccess = (req, res, next) => {
-    if (userCanAccessTokenControl(req.user)) return next();
+    if (userCanAccessTokenControl(req.user) && (req.user?.role === 'superadmin' || String(req.user?.tenantId || '').trim())) return next();
     if (String(req.path || "").startsWith("/api/")) {
       return res.status(403).json({ ok: false, error: "forbidden" });
     }
     return res.status(403).send("403 - No autorizado");
   };
 
+  require('./billing_cycle_routes').mountCycleRoutes(app, auth, requireTokenControlAccess, getDb, module.exports);
   app.get("/admin/token-control", requireAuth, requireTokenControlAccess, async (req, res) => {
     try {
       
@@ -2704,6 +2732,7 @@ function mountTokenControlRoutes(app, auth) {
       }
       const user = req.user || {};
       const isSuper = String(user?.role || '').toLowerCase() === 'superadmin';
+      if (!isSuper) return res.set('Cache-Control','no-store').type('html').send(require('./billing_cycle_ui').renderCustomer(false));
       let tenants = [];
       if (isSuper) {
         const db = await getDb();

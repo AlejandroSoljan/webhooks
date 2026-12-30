@@ -57,11 +57,14 @@ function dateBoundary(value, end = false) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-async function buildMonetizationSummary({ db, tenantId, from, to, isSuper = false }) {
+async function buildMonetizationSummary({ db, tenantId, from, to, isSuper = false, scope, windowTenants }) {
   const database = db || await getDb(), tenant = safeTenant(tenantId);
   const match = {};
-  if (tenant) match.tenantId = tenant;
+  if (scope) match.tenantId = { $in: scope };
+  else if (tenant) match.tenantId = tenant;
   else if (!isSuper) throw new Error('tenant_required');
+  // En el listado quitar la medición duplicada antes de repartir créditos.
+  if (windowTenants?.length) match.$nor = [{ tenantId: { $in: windowTenants }, eventKey: 'whatsapp.api_sent' }];
   const start = dateBoundary(from), end = dateBoundary(to, true);
   if (start || end) match.occurredAt = { ...(start ? { $gte: start } : {}), ...(end ? { $lte: end } : {}) };
   const rows = await database.collection('monetization_events').aggregate([
