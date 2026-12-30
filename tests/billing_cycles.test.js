@@ -51,7 +51,13 @@ before(async () => {
   ]);
   const app=express();
   app.use(express.json());
-  const auth={requireAuth:(req,res,next)=>{const k=req.get('x-actor');req.user=k==='root'?admin:user(k);next();}};
+  const auth=require('../auth_ui');
+  app.use((req,res,next)=>{
+    const k=req.get('x-actor');
+    if(k)req.user=k==='root'?admin:user(k);
+    next();
+  });
+  auth.protectRoutes(app);
   mountCycleRoutes(app,auth,(req,res,next)=>next(),async()=>db,rates);
   server=app.listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
@@ -113,6 +119,61 @@ test('sesión obligatoria por titular para consulta y descarga, sin escalar a ot
   const data=await (await request('?compare=1')).json();
   assert.equal(data.rows[0].owner,'AAA');assert.ok(data.previous);
   assert.doesNotMatch(JSON.stringify(data),/BBB|CCC|Oculto|company|tokens/);
+});
+
+test('Mis consumos sin sesión controla cada consulta, comparación y archivo por clave del titular',async()=>{
+  const configure=(action,revision,actor='root',owner='AAA',extra={})=>request('/link/'+owner,actor,{
+    method:'POST',headers:{'content-type':'application/json','X-Asisto-Billing':'1',...extra},body:JSON.stringify({action,revision})
+  });
+  const publicUrl=path=>new URL('/mis-consumos'+path,url);
+  assert.equal((await fetch(url,{redirect:'manual'})).status,302);
+  assert.equal((await configure('issue',0,'AAA')).status,403);
+  assert.equal((await configure('issue',0,'root','BBB')).status,404);
+  assert.equal((await configure('issue',0,'root','AAA',{'sec-fetch-site':'cross-site'})).status,403);
+  assert.equal((await configure('issue',0,'root','AAA',{'X-Asisto-Billing':''})).status,403);
+  assert.deepEqual(await (await configure('status')).json(),{ok:true,revision:0,active:false});
+  const issued=await (await configure('issue',0)).json();
+  const link=new URL(issued.path,url), key=new URLSearchParams(link.hash.slice(1)).get('apiKey');
+  assert.equal(link.pathname+link.search,'/mis-consumos?dominio=AAA');
+  const page=await fetch(link,{redirect:'manual'});
+  assert.equal(page.status,200);
+  assert.match(page.headers.get('cache-control'),/no-store/);
+  assert.equal(page.headers.get('referrer-policy'),'no-referrer');
+  const html=await page.text();
+  assert.ok(!html.includes(key) && !html.includes('id="webLink"'));
+  assert.ok(!JSON.stringify(await db.collection('billing_web_links').findOne({_id:'AAA'})).includes(key));
+  assert.deepEqual(await (await configure('status')).json(),{ok:true,revision:1,active:true});
+  const direct=await fetch(publicUrl('?tenantId=aaa&apiKey='+key),{redirect:'manual'});
+  assert.equal(direct.status,303);
+  assert.equal(direct.headers.get('location'),issued.path);
+  assert.equal((await fetch(publicUrl('?dominio=CCC&key='+key))).status,403);
+  const get=(q='',headers={})=>fetch(publicUrl('/datos?dominio=AAA'+q),{headers:{'x-api-key':key,...headers},redirect:'manual'});
+  assert.equal((await fetch(publicUrl('/datos?dominio=AAA'))).status,403);
+  assert.equal((await get('',{'x-api-key':'x'.repeat(43)})).status,403);
+  for(const q of ['&view=admin','&owner=CCC','&tenantId=AAA','&dominio=CCC','&tenant=CCC','&apiKey='+key]){
+    assert.equal((await get(q,{'x-actor':'root'})).status,403);
+  }
+  assert.equal((await get('',{'x-tenant-id':'CCC'})).status,403);
+  for(const format of ['','&format=xlsx','&format=pdf']){
+    const r=await fetch(publicUrl('/datos?dominio=CCC&compare=1'+format),{headers:{'x-api-key':key,'x-actor':'root'}});
+    assert.equal(r.status,403);
+  }
+  const data=await (await get('&compare=1')).json();
+  assert.equal(data.rows[0].owner,'AAA');
+  assert.equal(data.previous.rows[0].owner,'AAA');
+  assert.doesNotMatch(JSON.stringify(data),/BBB|CCC|Oculto|company|tokens|revision/);
+  const book=new Excel.Workbook();
+  await book.xlsx.load(Buffer.from(await (await get('&format=xlsx&compare=1')).arrayBuffer()));
+  assert.equal(book.worksheets.length,2);
+  for(const sheet of book.worksheets)assert.doesNotMatch(JSON.stringify(sheet.getSheetValues()),/CCC|BBB|DDD|Oculto|Principal/);
+  assert.match((await get('&format=pdf')).headers.get('content-type'),/application\/pdf/);
+  assert.equal((await configure('issue',0)).status,409);
+  const changed=await (await configure('issue',1)).json();
+  assert.equal((await get()).status,403);
+  const next={'x-api-key':new URLSearchParams(new URL(changed.path,url).hash.slice(1)).get('apiKey')};
+  assert.equal((await get('',next)).status,200);
+  assert.equal((await configure('revoke',2)).status,200);
+  assert.equal((await get('&format=pdf',next)).status,403);
 });
 
 test('periodos vencidos y montos inválidos se rechazan, mínimo cero se conserva y se detectan ediciones simultáneas',async()=>{
