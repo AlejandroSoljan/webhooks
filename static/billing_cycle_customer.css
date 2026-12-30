@@ -1,0 +1,99 @@
+/* Asisto | Mis consumos | 5.00.385 | 2026-12-30 */
+#asisto-ciclo{color-scheme:dark;--luz:#7cf0cb;--hilo:#ffffff23;--gris:#b4c8db;--altura:161px;box-sizing:border-box;container-type:inline-size;background:radial-gradient(ellipse at 4% -6%,#00467f 0%,transparent 47%),radial-gradient(ellipse at 94% 103%,#00335a 0%,transparent 38%),#010e22;padding:24px;position:relative;isolation:isolate;overflow:hidden;color:#f5faff;font:15px/1.3 'Segoe UI',Arial,sans-serif;font-variant-numeric:tabular-nums}
+#asisto-ciclo *{box-sizing:border-box}
+#asisto-ciclo [hidden]{display:none!important}
+#asisto-ciclo:before{position:absolute;content:"";inset:0 55% 0 0;z-index:-1;background:repeating-radial-gradient(ellipse 95% 75% at -19% 119%,transparent 0 12px,#1173ad2b 13px,transparent 14px);mask-image:linear-gradient(35deg,black,transparent 64%)}
+#asisto-ciclo .caja{background:linear-gradient(133deg,#032342,#03162bf7 45%,#031428);border:1px solid #ffffff26;box-shadow:0 15px 42px #0003;border-radius:22px;padding:22px;max-width:1040px;min-height:260px;margin:auto}
+#asisto-ciclo :is(header,.fila,.marca,.marca span,.fechas,footer,button,.opciones){display:flex;align-items:center}
+#asisto-ciclo header{justify-content:space-between;gap:12px;position:relative}
+#asisto-ciclo h2{font:700 22px/1.3 'Segoe UI',Arial,sans-serif;letter-spacing:-.45px;margin:0;color:white;display:flex;align-items:center;gap:12px}
+#asisto-ciclo h2 span{color:#c7d8e8;font-size:15px;letter-spacing:.4px;line-height:1.1;font-weight:600;border-left:1px solid #ffffff46;padding-left:12px}
+#asisto-ciclo .marca{background:#ffffff0a;border:1px solid #ffffff13;border-radius:16px;gap:10px;padding:9px 13px;color:#fff;font-size:32px;letter-spacing:-1.4px;font-weight:800}
+#asisto-ciclo .marca span{background:#122e4a;padding:5px;width:46px;height:42px;justify-content:center;color:#00c59a;border-radius:10px}
+#asisto-ciclo .marca svg{width:100%;height:auto}
+#asisto-ciclo .fila{gap:11px;margin-top:10px}
+#asisto-ciclo .estado{background:#0a383e;color:var(--luz);font-size:12px;font-weight:600;border-radius:20px;line-height:1.25;padding:4px 10px;border:1px solid #248173af;white-space:nowrap}
+#asisto-ciclo .cerrado{background:#17324c;color:#cde4fc;border-color:#2e506e}
+#asisto-ciclo .fechas{position:relative;border:1px solid #ffffff20;border-radius:9px;background:#ffffff0d;font-size:14px}
+#asisto-ciclo .fechas svg{pointer-events:none;position:absolute;width:16px;height:16px;color:#c1d6eb;left:10px}
+#asisto-ciclo .fechas svg:last-child{left:auto;right:9px}
+#asisto-ciclo select{appearance:none;border:0;background:transparent;font:inherit;padding:7px 32px 7px 34px;border-radius:9px;color:inherit;min-width:0;width:100%;line-height:1.35}
+#asisto-ciclo option{background:#0c243c;color:white}
+#asisto-ciclo .medio{border-block:1px solid var(--hilo);margin:18px 0;min-height:var(--altura);display:grid;align-items:center}
+#asisto-ciclo .numeros{display:grid;grid-template-columns:54% 46%;align-items:center;padding:20px 0}
+#asisto-ciclo .numeros>div{display:grid;gap:4px;align-content:center;padding-left:clamp(4px,2cqw,24px)}
+#asisto-ciclo .numeros>div+div{padding-left:clamp(12px,5cqw,64px);border-left:1px solid var(--hilo)}
+#asisto-ciclo .numeros span{font-size:16px;color:#e3edf7;font-weight:500}
+#asisto-ciclo .numeros strong{font-size:clamp(32px,5.7cqw,46px);font-weight:700;letter-spacing:-.04em;line-height:1.18;color:white}
+#asisto-ciclo .numeros>div:first-child strong{color:var(--luz)}
+#asisto-ciclo .numeros small,#asisto-ciclo .salida span{color:var(--gris);font-size:14px}
+#asisto-ciclo footer,#asisto-ciclo .opciones{gap:10px}
+#asisto-ciclo button{font:600 15px/1.25 'Segoe UI',Arial,sans-serif;gap:8px;color:#f4fbff;justify-content:center;padding:10px 15px;border-radius:10px;background:#152c44;border:1px solid #fbffff29;white-space:nowrap}
+#asisto-ciclo button svg{height:17px;width:17px}
+#asisto-ciclo button:hover,#asisto-ciclo .fechas:hover{background:#1d3b54}
+#asisto-ciclo button[data-mode=exportar]{margin-left:auto}
+#asisto-ciclo button:is([data-mode=inicio],[aria-pressed=true]){background:#0a383e;border-color:#2a896f;color:var(--luz)}
+#asisto-ciclo button:is([data-mode=inicio],[aria-pressed=true]):hover{background:#115048}
+#asisto-ciclo button[data-mode=inicio]{order:-1}
+#asisto-ciclo table{width:100%;border-collapse:collapse;font-size:14px;color:#f1f7ff}
+#asisto-ciclo :is(td,th){text-align:right;padding:8px 4px;font-weight:500;border-bottom:1px solid #ffffff14;line-height:1.3}
+#asisto-ciclo :is(th,td):first-child{text-align:left}
+#asisto-ciclo :is(th,td):last-child{white-space:nowrap}
+#asisto-ciclo thead th,#asisto-ciclo #ccc-items td:nth-child(2){color:var(--gris);font-size:13px}
+#asisto-ciclo tbody tr:last-child td{border:0;font-weight:700;color:var(--luz)}
+#asisto-ciclo .salida{display:flex;align-items:center;justify-content:space-around;gap:12px}
+#asisto-ciclo .salida span{display:block;margin:3px 0 12px}
+
+@container(max-width:600px){
+  #asisto-ciclo .caja{padding:16px;border-radius:18px}
+  #asisto-ciclo .marca{position:absolute;right:0;top:0;gap:5px;font-size:21px;padding:0;letter-spacing:-.7px;border:0;background:none}
+  #asisto-ciclo .marca span{padding:0;background:none;width:26px;height:27px}
+  #asisto-ciclo .numeros span{font-size:14px}
+  #asisto-ciclo .numeros small{font-size:13px}
+  #asisto-ciclo .numeros strong{font-size:clamp(25px,6cqw,33px)}
+  #asisto-ciclo .numeros>div{padding-left:0}
+  #asisto-ciclo .numeros>div+div{padding-left:4cqw}
+  #asisto-ciclo .medio{margin:14px 0}
+  #asisto-ciclo button{font-size:14px;padding:9px 11px;gap:6px}
+  #asisto-ciclo footer{gap:7px}
+  #asisto-ciclo .diferencias :is(td,th){font-size:13px}
+}
+@container(max-width:456px){
+  #asisto-ciclo h2{font-size:19px;gap:8px}
+  #asisto-ciclo h2 span{font-size:13px;padding-left:8px}
+  #asisto-ciclo .cab{width:100%}
+  #asisto-ciclo .fila{margin-top:14px;gap:6px;justify-content:space-between}
+  #asisto-ciclo .fechas{font-size:13px}
+  #asisto-ciclo .fechas svg{left:7px;width:14px}
+  #asisto-ciclo .fechas svg:last-child{right:6px}
+  #asisto-ciclo select{padding-inline:26px}
+  #asisto-ciclo .estado{font-size:11px;padding-inline:7px}
+  #asisto-ciclo .medio{min-height:204px}
+  #asisto-ciclo .numeros{grid-template-columns:1fr;gap:14px;padding:15px 0}
+  #asisto-ciclo .numeros>div{gap:2px}
+  #asisto-ciclo .numeros>div+div{border:0;padding:12px 0 0;border-top:1px solid var(--hilo);grid-template-columns:1fr auto;align-items:center}
+  #asisto-ciclo .numeros>div+div strong{grid-row:1/3;grid-column:2}
+  #asisto-ciclo .numeros>div:first-child strong{font-size:34px}
+  #asisto-ciclo footer button{flex:1;padding:10px 5px;font-size:13px}
+  #asisto-ciclo footer button svg{display:none}
+  #asisto-ciclo .diferencias :is(td,th){font-size:12px;padding:9px 2px}
+  #asisto-ciclo #ccc-items tr{display:grid;grid-template-columns:1fr auto;padding:6px 0;border-bottom:1px solid var(--hilo)}
+  #asisto-ciclo #ccc-items tr:last-child{border:0}
+  #asisto-ciclo #ccc-items td{padding:0;border:0}
+  #asisto-ciclo #ccc-items td:nth-child(2){grid-row:2;grid-column:1/-1;text-align:left}
+  #asisto-ciclo .opciones{flex-direction:column;align-items:start;gap:6px}
+
+  #asisto-ciclo .opciones button{width:100%}
+  #asisto-ciclo .salida span{font-size:12px}
+}
+@container(max-width:330px){
+  #asisto-ciclo .marca{font-size:0}
+  #asisto-ciclo .marca span{width:32px}
+  #asisto-ciclo .fechas svg:first-child{display:none}
+  #asisto-ciclo select{padding-left:7px;padding-right:20px;font-size:12px}
+  #asisto-ciclo .diferencias :is(td,th){font-size:11px}
+  #asisto-ciclo footer button{font-size:12px}
+  #asisto-ciclo footer{gap:5px}
+}
+@media(max-width:640px){#asisto-ciclo{padding:12px}}
+@media(pointer:coarse){#asisto-ciclo :is(button,select){min-height:44px}}

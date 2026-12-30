@@ -35,6 +35,7 @@ test('resumen conserva cobro por ventana sin consultar conversaciones manuales',
   try {
     const result=await buildApiMessageWindowBilling({tenantId:'FAST',includeDetails:false});
     assert.equal(result.totals.windows,1);
+    assert.equal(result.totals.messages,2);
     assert.equal(result.totals.byCurrency.ARS,40);
     assert.deepEqual(result.realItems,[]);
   } finally {db.collection=original;}

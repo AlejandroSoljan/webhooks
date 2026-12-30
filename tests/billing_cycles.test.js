@@ -1,0 +1,190 @@
+// Asisto | Pruebas sintéticas de períodos y aislamiento, 5.00.385 | 2026-12-30
+'use strict';
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+const { MongoClient } = require('mongodb');
+const express = require('express');
+const { JSDOM } = require('jsdom');
+const Excel = require('exceljs');
+const { periods, report, minimumFor, setMinimum } = require('../billing_cycles');
+const { mountCycleRoutes } = require('../billing_cycle_routes');
+const stats = require('../token_control_stats');
+const { renderTokenControlPage } = stats;
+const rates = { ...stats, loadOfficialUsdArsRate: async () => ({ ok:true,rate:1500,quotedDate:'2026-12-30' }) };
+const now = new Date('2026-12-30T15:00Z');
+let mongo, client, db, server, url;
+const day = value => new Date('2026-12-'+value+'Z');
+const admin = {role:'superadmin',uid:'x',tenantId:'AAA'};
+const user = tenantId => ({role:'admin',uid:'u',tenantId});
+const request = (path,role='AAA',opts={}) => fetch(url+path,{...opts,headers:{'x-actor':role,...opts.headers}});
+
+before(async () => {
+  mongo = await MongoMemoryServer.create();
+  client = await MongoClient.connect(mongo.getUri());
+  db = client.db('synthetic');
+  await db.collection('tenant_config').insertMany([
+    {_id:'AAA',nom_emp:'Principal',consumption_domains:['BBB','BBB']},
+    {_id:'BBB',nom_emp:'Oculto'}, {_id:'CCC'}, {_id:'DDD'}, {_id:'EEE'}, {_id:'FFF'}
+  ]);
+  await db.collection('monetization_config').insertMany([
+    {_id:'AAA',billingEnabled:true}, {_id:'BBB',billingEnabled:true},
+    {_id:'CCC',billingEnabled:true}, {_id:'DDD',billingEnabled:false},
+    {_id:'EEE',billingEnabled:true}
+  ]);
+  const beforeCut = day('20T02:59:59.999'), afterCut = day('20T03:00:00');
+  const testWindow = (tenantId,windowStartedAt,amount,times) => ({tenantId,windowStartedAt,currency:'ARS',amount,
+    contact:'contact',numeroFrom:'number',messages:times.map(at=>({text:'Mensaje sintético',at}))});
+  await db.collection('wa_api_message_windows').insertMany([
+    testWindow('AAA',beforeCut,50,[beforeCut,day('20T03:12:00')]),
+    testWindow('BBB',afterCut,20,[afterCut,day('20T03:00:06'),day('20T04:30:00')]),
+    testWindow('CCC',afterCut,12345,[afterCut]),
+    testWindow('DDD',afterCut,100,[afterCut])
+  ]);
+  await db.collection('ai_token_usage_log').insertMany([beforeCut,afterCut].map(createdAt=>({
+    createdAt,tenantId:'AAA',kind:'message',inputTokens:100,totalTokens:100,model:'gpt-4o-mini',costUsd:1
+  })));
+  await db.collection('monetization_events').insertMany([
+    {tenantId:'BBB',eventKey:'whatsapp.api_sent',occurredAt:afterCut,billedAmount:85,currency:'ARS'},
+    {tenantId:'AAA',eventKey:'whatsapp.api_sent',occurredAt:afterCut,billedAmount:20,currency:'ARS'},
+    {tenantId:'AAA',eventKey:'catalog.code_lookup',occurredAt:afterCut,billedAmount:7.17,currency:'ARS'}
+  ]);
+  const app=express();
+  app.use(express.json());
+  const auth={requireAuth:(req,res,next)=>{const k=req.get('x-actor');req.user=k==='root'?admin:user(k);next();}};
+  mountCycleRoutes(app,auth,(req,res,next)=>next(),async()=>db,rates);
+  server=app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  url='http://127.0.0.1:'+server.address().port+'/api/token-control/billing';
+});
+
+after(async () => {
+  server?.close();await client?.close();await mongo?.stop();
+});
+
+test('20 a las 00 de Argentina, diciembre/enero, febrero y comparación equivalente',()=>{
+  assert.equal(periods(undefined,day('20T02:59:59.999')).active.key,'2026-11');
+  const p=periods(undefined,day('20T03:00:00'));
+  assert.equal(p.active.key,'2026-12');assert.equal(p.active.to,'2027-01-19');
+  assert.equal(periods('',now).previous.cut,'2026-11-30');
+  assert.equal(periods('',new Date('2028-03-19T13:00Z')).previous.cut,'2028-02-17');
+  for(const invalid of ['2026-13','2027-01','invalid',['2026-12']])assert.throws(()=>periods(invalid,now));
+});
+
+test('un solo mínimo, mensajes en su fecha, cobro por ventana, IA y otros sin duplicar',async()=>{
+  const result=await report(db,{owner:'AAA',compare:true,now},rates);
+  assert.equal(result.rows.length,1);
+  const r=result.rows[0];
+  assert.equal(r.messages,3);assert.equal(r.windows,1);assert.equal(r.wa,20);
+  assert.equal(r.ai,1500);assert.equal(r.extra,7.17);
+  assert.equal(r.usage,1527.17);assert.equal(r.minimum,10000);
+  assert.equal(r.adjustment,8472.83);assert.equal(r.total,10000);
+  assert.doesNotMatch(JSON.stringify(result),/BBB|CCC|Oculto|tokens|company|cost|markup|history|contact|real_cost/i);
+  const prior=await report(db,{owner:'AAA',key:'2026-11',now},rates);
+  assert.equal(prior.rows[0].minimum,0);assert.equal(prior.rows[0].total,1550);
+  assert.equal(prior.rows[0].messages,1);
+});
+
+test('excluye desactivados y sin configuración, respeta mínimo aun sin actividad y consumo mayor',async()=>{
+  const {rows,totals}=await report(db,{admin:true,now},rates);
+  assert.equal(rows.length,5);assert.equal(totals.count,3);assert.equal(totals.excluded,2);
+  assert.equal(totals.total,32345);
+  assert.equal(rows.find(r=>r.owner==='DDD').total,0);
+  assert.equal(rows.find(r=>r.owner==='EEE').total,10000);
+  assert.equal(rows.find(r=>r.owner==='CCC').adjustment,0);
+  assert.ok(rows.every(r=>r.minimum===10000));
+});
+
+test('si falta cotización no se sustituye por el mínimo',async()=>{
+  const r=await report(db,{admin:true,now},{...rates,loadOfficialUsdArsRate:async()=>({ok:false})});
+  assert.equal(r.totals.total,null);assert.equal(r.totals.pending,1);
+  assert.equal(r.rows.find(row=>row.owner==='AAA').total,null);
+});
+
+test('sesión obligatoria por titular para consulta y descarga, sin escalar a otro dominio',async()=>{
+  for (const query of ['?view=admin','?owner=CCC','?tenantId=CCC&format=xlsx','?owner=AAA&format=pdf']){
+    assert.equal((await request(query)).status,403);
+  }
+  assert.equal((await request('','BBB')).status,403);
+  assert.equal((await request('','UNKNOWN')).status,403);
+  assert.equal((await request('/minimum/AAA','AAA',{method:'PUT'})).status,403);
+  assert.equal((await request('/minimum/AAA','root',{method:'PUT'})).status,403);
+  assert.equal((await request('?format=xxx')).status,400);
+  const data=await (await request('?compare=1')).json();
+  assert.equal(data.rows[0].owner,'AAA');assert.ok(data.previous);
+  assert.doesNotMatch(JSON.stringify(data),/BBB|CCC|Oculto|company|tokens/);
+});
+
+test('periodos vencidos y montos inválidos se rechazan, mínimo cero se conserva y se detectan ediciones simultáneas',async()=>{
+  const input={period:'2026-12',amount:0,revision:0};
+  for(const amount of [null,-1,1.234,'5',true,NaN]){
+    await assert.rejects(setMinimum(db,'DDD',{...input,amount},admin,now),{status:400});
+  }
+  await assert.rejects(setMinimum(db,'DDD',{...input,period:'2026-11'},admin,now),{status:409});
+  await assert.rejects(setMinimum(db,'BBB',input,admin,now),{status:404});
+  await setMinimum(db,'DDD',input,admin,now);
+  await assert.rejects(setMinimum(db,'DDD',input,admin,now),{status:409});
+  const stored=await db.collection('billing_minimums').findOne({_id:'DDD'});
+  assert.equal(minimumFor(stored,'2027-01'),0);
+  assert.equal((await db.collection('monetization_config').findOne({_id:'DDD'})).billingEnabled,false);
+  await setMinimum(db,'DDD',{period:'2027-01',amount:500,revision:1},admin,new Date('2027-01-21T06:00Z'));
+  const updated=await db.collection('billing_minimums').findOne({_id:'DDD'});
+  assert.equal(minimumFor(updated,'2026-12'),0);assert.equal(minimumFor(updated,'2027-01'),500);
+});
+
+test('el superadmin configura un mínimo sin modificar los cobros ni permitir escrituras cruzadas',async()=>{
+  const options={method:'PUT',headers:{'Content-Type':'application/json','X-Asisto-Billing':'1'},
+    body:JSON.stringify({period:periods().active.key,amount:333.25,revision:0,billingEnabled:true})};
+  assert.equal((await request('/minimum/FFF','root',options)).status,200);
+  assert.equal((await request('/minimum/FFF','root',options)).status,409);
+  assert.equal((await request('?view=admin&owner=FFF','root').then(r=>r.json())).rows[0].minimum,333.25);
+  assert.equal(await db.collection('monetization_config').findOne({_id:'FFF'}),null);
+});
+
+test('PDF y Excel reales, filtros y totales numéricos sin información de otros dominios', async()=>{
+  const file=await request('?format=xlsx&compare=1');
+  const book=new Excel.Workbook();
+  await book.xlsx.load(Buffer.from(await file.arrayBuffer()));
+  assert.equal(book.worksheets.length,2);
+  assert.equal(book.worksheets[0].getCell('A5').value,'AAA');
+  assert.equal(typeof book.worksheets[0].getCell('J5').value,'number');
+  for(const sheet of book.worksheets)assert.doesNotMatch(JSON.stringify(sheet.getSheetValues()),/CCC|BBB|DDD|Oculto|Principal/);
+  const adminFile=await request('?view=admin&format=xlsx','root');
+  await book.xlsx.load(Buffer.from(await adminFile.arrayBuffer()));
+  const s=book.worksheets[0];
+  assert.equal(s.getCell('A8').value,'TOTAL');
+  assert.equal(s.getCell('J8').value,s.getCell('J5').value+s.getCell('J6').value+s.getCell('J7').value);
+  const pdf=await request('?format=pdf&compare=1');
+  assert.equal(pdf.headers.get('content-type'),'application/pdf');
+  assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),'%PDF-');
+});
+
+test('la ventana compacta tiene detalle y comparación en el mismo espacio y el administrador genera listado',async()=>{
+  assert.match(renderTokenControlPage(admin),/token-control\/billing/);
+  for(const isAdmin of [false,true]){
+    const path='/admin/token-control/'+(isAdmin?'billing':'mine');
+    const html=await fetch(new URL(path,url),{headers:{'x-actor':isAdmin?'root':'AAA'}}).then(r=>r.text());
+    const dom=new JSDOM(html,{runScripts:'outside-only',url:new URL(path,url).href});
+    const w=dom.window, el=k=>w.document.getElementById(k);
+    w.fetch=async()=>({ok:true,json:()=>report(db,{admin:isAdmin,owner:isAdmin?'':'AAA',compare:true,now},rates)});
+    try{
+      w.eval(w.document.scripts[0].textContent);
+      for(let i=0;i<80 && !el('notice').hidden;i++)await new Promise(done=>setTimeout(done,20));
+      assert.ok(el('notice').hidden,el('notice').textContent);
+      if(isAdmin){
+        assert.equal(el('rows').children.length,5);
+        el('generate').click();
+        assert.equal(el('rows').children.length,3);
+        assert.match(el('foot').textContent,/32.345/);
+        assert.ok(!el('files').hidden);
+      }else{
+        assert.match(el('total').textContent,/10.000/);
+        w.document.querySelector('[data-mode=detalle]').click();
+        assert.match(el('items').textContent,/8.472,83/);
+        w.document.querySelector('[data-mode=comparar]').click();
+        assert.match(el('changes').textContent,/Mensajes/);
+        assert.equal(w.document.querySelector('#filter'),null);
+      }
+    }finally{w.close();}
+  }
+});
