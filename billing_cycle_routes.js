@@ -2,7 +2,7 @@
 'use strict';
 
 const { report, setMinimum, canonical, fail } = require('./billing_cycles');
-const { renderCustomer, renderAdmin } = require('./billing_cycle_ui');
+const { renderCustomer, renderAdmin, renderAccessError } = require('./billing_cycle_ui');
 const { sheets, pdf, workbook } = require('./billing_cycle_exports');
 const { webRequest, verifyLink, manageLink, address } = require('./billing_web_links');
 
@@ -10,12 +10,13 @@ function mountCycleRoutes(app, auth, access, database, rates) {
   const guard = [auth.requireAuth, access];
   const isSuper = req => req.user?.role === 'superadmin';
   const adminOnly = (req,res,next) => isSuper(req) ? next() : res.status(403).json({ error:'Acceso denegado.' });
-  const route = fn => async (req,res) => {
+  const route = (fn, externalPage=false) => async (req,res) => {
     res.set('Cache-Control','private, no-store');
     res.set('Referrer-Policy','no-referrer');
     res.set('X-Robots-Tag','noindex, nofollow, noarchive');
     try { await fn(req,res); }
     catch (e) {
+      if (externalPage && e.status===403) return res.status(403).type('html').send(renderAccessError());
       if (!e.publicMessage) console.error('[billing-cycle]', e.name, e.code || 'internal');
       res.status(e.publicMessage ? e.status : 500).json({ ok:false, error:e.publicMessage || 'No se pudo generar el listado. Volvé a intentar.' });
     }
@@ -53,13 +54,13 @@ function mountCycleRoutes(app, auth, access, database, rates) {
   app.get('/mis-consumos', route(async (req,res) => {
     const { owner, key } = webRequest(req,true);
     if (key !== undefined) {
-      await verifyLink(await database(),owner,key);
-      return res.redirect(303,address(owner,key));
+      const proof = await verifyLink(await database(),owner,key);
+      return res.redirect(303,address(owner,proof));
     }
     // El fragmento del enlace sólo lo recibe el navegador. Este HTML no contiene consumos.
     res.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'");
     res.type('html').send(renderCustomer(false,owner));
-  }));
+  }, true));
   app.get('/mis-consumos/datos', route(async (req,res) => {
     const { owner, key } = webRequest(req,false);
     const db = await database();

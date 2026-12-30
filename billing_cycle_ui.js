@@ -20,6 +20,16 @@ function page(title,style,content,admin,preview,externalOwner='') {
     ${style}</style></head><body>${content}
     <script>(${client.toString()})(${admin},${preview},${JSON.stringify(externalOwner).replaceAll('<','\\u003c')})</script></body></html>`;
 }
+function renderAccessError() {
+  return `<!doctype html><html lang="es-AR"><head><meta charset="utf-8">
+    <title>Mis consumos · Asisto</title><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body{margin:0;background:#010e22;color:#f4f8fd;font:16px/1.5 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}
+    main{max-width:32rem;border:1px solid #284259;border-radius:18px;background:#071d33;margin:16px;padding:24px}
+    b{color:#5de3bf}h1{font-size:23px;margin:10px 0}p{margin:0;color:#d2e0ed}</style></head>
+    <body><main><b>Asisto · Mis consumos</b><h1>No pudimos validar el acceso</h1>
+    <p>Verificá el dominio y la clave de la aplicación. Si el problema continúa, pedile al administrador que revise el acceso a consumos.</p>
+    </main></body></html>`;
+}
 function renderCustomer(preview = false, externalOwner = '') {
   return page('Mis consumos', css + `
     body{background:#010e22} #asisto-ciclo{min-height:100vh;display:grid;align-items:center}
@@ -225,12 +235,14 @@ function client(admin, preview, externalOwner) {
         method:'POST',headers:{'Content-Type':'application/json','X-Asisto-Billing':'1'},
         body:JSON.stringify({action,revision:state?.revision})
       });
-      put('linkStatus',result.path?'Copialo ahora. Por seguridad se muestra una sola vez.':
+      put('linkStatus',result.domainKey?'Usa la clave configurada del dominio. Copiá este enlace para compartir solo la lectura de consumos.':
+        result.path?'Copialo ahora. Por seguridad se muestra una sola vez.':
         result.active?'Ya hay un enlace activo. Reemplazalo sólo si vas a actualizar la aplicación.':
         action==='revoke'?'Enlace revocado.':'Todavía no hay un enlace activo.');
       id('issue').hidden=!!result.path;
       put('issue',result.active?'Reemplazar enlace':'Crear enlace');
       id('revoke').hidden=!result.active;
+      put('revoke',result.domainKey?'Revocar enlace anterior':'Revocar');
       id('revoke').onclick=()=>accessLink(owner,'revoke',result);
       id('issue').onclick=()=>accessLink(owner,'issue',result);
       if(result.path){
@@ -402,4 +414,4 @@ function client(admin, preview, externalOwner) {
   };
   load();
 }
-module.exports = {renderCustomer,renderAdmin};
+module.exports = {renderCustomer,renderAdmin,renderAccessError};

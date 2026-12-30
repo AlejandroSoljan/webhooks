@@ -38,8 +38,8 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/admin/telegram` | [telegram_runtime.js:2255](../../telegram_runtime.js#L2255) | `, auth.requireAuth, auth.requireAdmin, async (_req, res) => {` |
 | GET | `/admin/tenant-config` | [auth_ui.js:5016](../../auth_ui.js#L5016) | `, requireAuth, requireAdmin, async (req, res) => {` |
 | GET | `/admin/ticket/:convId` | [endpoint.js:7561](../../endpoint.js#L7561) | `, async (req, res) => {` |
-| GET | `/admin/token-control/billing` | [billing_cycle_routes.js:23](../../billing_cycle_routes.js#L23) | `, ...guard, adminOnly, route(async (_,res) => res.type('html').send(renderAdmin())));` |
-| GET | `/admin/token-control/mine` | [billing_cycle_routes.js:24](../../billing_cycle_routes.js#L24) | `, ...guard, route(async (req,res) => res.type('html').send(renderCustomer(isSuper(req)))));` |
+| GET | `/admin/token-control/billing` | [billing_cycle_routes.js:24](../../billing_cycle_routes.js#L24) | `, ...guard, adminOnly, route(async (_,res) => res.type('html').send(renderAdmin())));` |
+| GET | `/admin/token-control/mine` | [billing_cycle_routes.js:25](../../billing_cycle_routes.js#L25) | `, ...guard, route(async (req,res) => res.type('html').send(renderCustomer(isSuper(req)))));` |
 | GET | `/admin/token-control` | [token_control_stats.js:2727](../../token_control_stats.js#L2727) | `, requireAuth, requireTokenControlAccess, async (req, res) => {` |
 | GET | `/admin/users` | [auth_ui.js:3745](../../auth_ui.js#L3745) | `, requireAuth, requireAdmin, async (req, res) => {` |
 | GET | `/admin/web-access` | [web_access_stats.js:508](../../web_access_stats.js#L508) | `, requireAuth, requireAdmin, async (req, res) => {` |
@@ -146,7 +146,7 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/api/tg/stats` | [telegram_runtime.js:2295](../../telegram_runtime.js#L2295) | `, auth.requireAuth, auth.requireAdmin, async (req, res) => {` |
 | GET | `/api/tg/status` | [telegram_runtime.js:2263](../../telegram_runtime.js#L2263) | `, auth.requireAuth, auth.requireAdmin, async (req, res) => {` |
 | GET | `/api/token-control/api-message-windows` | [token_control_stats.js:2830](../../token_control_stats.js#L2830) | `, requireAuth, requireTokenControlAccess, async (req, res) => {` |
-| GET | `/api/token-control/billing` | [billing_cycle_routes.js:37](../../billing_cycle_routes.js#L37) | `, ...guard, route(async (req,res) => {` |
+| GET | `/api/token-control/billing` | [billing_cycle_routes.js:38](../../billing_cycle_routes.js#L38) | `, ...guard, route(async (req,res) => {` |
 | GET | `/api/token-control/conversations` | [token_control_stats.js:2805](../../token_control_stats.js#L2805) | `, requireAuth, requireTokenControlAccess, async (req, res) => {` |
 | GET | `/api/token-control/exchange-rate` | [token_control_stats.js:2772](../../token_control_stats.js#L2772) | `, requireAuth, requireTokenControlAccess, async (_req, res) => {` |
 | GET | `/api/token-control/media/:id/content` | [token_control_media.js:65](../../token_control_media.js#L65) | `, auth.requireAuth, superOnly, wrap(async (req, res) => {` |
@@ -198,8 +198,8 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/mail/settings` | [src/support/extension.js:89](../../src/support/extension.js#L89) | `, route(async (req,s,scope) => mailFactory(s).view(scope)));` |
 | GET | `/memory` | [src/support/routes.js:79](../../src/support/routes.js#L79) | `, route((req, s, scope) => s.col('memory').find(scope).limit(500).toArray()));` |
 | GET | `/messages` | [src/support/extension.js:179](../../src/support/extension.js#L179) | `, route(async (req, s, scope) => {` |
-| GET | `/mis-consumos/datos` | [billing_cycle_routes.js:63](../../billing_cycle_routes.js#L63) | `, route(async (req,res) => {` |
-| GET | `/mis-consumos` | [billing_cycle_routes.js:53](../../billing_cycle_routes.js#L53) | `, route(async (req,res) => {` |
+| GET | `/mis-consumos/datos` | [billing_cycle_routes.js:64](../../billing_cycle_routes.js#L64) | `, route(async (req,res) => {` |
+| GET | `/mis-consumos` | [billing_cycle_routes.js:54](../../billing_cycle_routes.js#L54) | `, route(async (req,res) => {` |
 | GET | `/novedades` | [endpoint.js:1908](../../endpoint.js#L1908) | `, (_req, res) => {` |
 | GET | `/productos` | [endpoint.js:7980](../../endpoint.js#L7980) | `, async (req, res) => {` |
 | GET | `/productos` | [src/web/web_admin.routes.js:174](../../src/web/web_admin.routes.js#L174) | `, async (req, res) => {` |
@@ -338,7 +338,7 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | POST | `/api/tg/reload` | [telegram_runtime.js:2342](../../telegram_runtime.js#L2342) | `, auth.requireAuth, auth.requireAdmin, async (_req, res) => {` |
 | POST | `/api/tg/restart` | [telegram_runtime.js:2378](../../telegram_runtime.js#L2378) | `, auth.requireAuth, auth.requireAdmin, async (req, res) => {` |
 | POST | `/api/tg/start` | [telegram_runtime.js:2364](../../telegram_runtime.js#L2364) | `, auth.requireAuth, auth.requireAdmin, async (req, res) => {` |
-| POST | `/api/token-control/billing/link/:owner` | [billing_cycle_routes.js:29](../../billing_cycle_routes.js#L29) | `, ...guard, adminOnly, route(async (req,res) => {` |
+| POST | `/api/token-control/billing/link/:owner` | [billing_cycle_routes.js:30](../../billing_cycle_routes.js#L30) | `, ...guard, adminOnly, route(async (req,res) => {` |
 | POST | `/api/token-control/messages/:id/media` | [token_control_media.js:33](../../token_control_media.js#L33) | `, auth.requireAuth, superOnly, wrap(async (req, res) => {` |
 | POST | `/api/wweb/action` | [auth_ui.js:6254](../../auth_ui.js#L6254) | `, requireAuth, requireWwebAccess, async (req, res) => {` |
 | POST | `/api/wweb/delete-session` | [auth_ui.js:5925](../../auth_ui.js#L5925) | `, requireAuth, requireAdmin, async (req, res) => {` |
@@ -396,7 +396,7 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | PUT | `/api/products/:id` | [endpoint.js:7777](../../endpoint.js#L7777) | `, async (req, res) => {` |
 | PUT | `/api/products/:id` | [src/web/web_admin.routes.js:80](../../src/web/web_admin.routes.js#L80) | `, async (req, res) => {` |
 | PUT | `/api/resto/settings` | [restaurant_operations.js:169](../../restaurant_operations.js#L169) | `, (_req,res)=>res.status(410).json({ error:'Configurá estas variables en Configuración de dominio.' }));` |
-| PUT | `/api/token-control/billing/minimum/:owner` | [billing_cycle_routes.js:33](../../billing_cycle_routes.js#L33) | `, ...guard, adminOnly, route(async (req,res) => {` |
+| PUT | `/api/token-control/billing/minimum/:owner` | [billing_cycle_routes.js:34](../../billing_cycle_routes.js#L34) | `, ...guard, adminOnly, route(async (req,res) => {` |
 | PUT | `/hubspot` | [src/support/routes.js:89](../../src/support/routes.js#L89) | `, route(async () => { requireHubSpot(); fail('hubspot_backend_managed', 410); }));` |
 | PUT | `/memory/verify` | [src/support/routes.js:81](../../src/support/routes.js#L81) | `, route(async (req, s, scope) => {` |
 | PUT | `/memory` | [src/support/routes.js:80](../../src/support/routes.js#L80) | `, route((req, s, scope) => s.rememberContact(scope, req.body)));` |

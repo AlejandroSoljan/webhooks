@@ -1,6 +1,6 @@
-// Asisto | Enlaces de lectura para aplicaciones externas · 5.00.386
+// Asisto | Acceso de lectura con la clave del titular · 5.00.387
 'use strict';
-const { randomBytes, createHash, timingSafeEqual } = require('node:crypto');
+const { randomBytes, createHash, createHmac, timingSafeEqual } = require('node:crypto');
 const { groupsFor } = require('./billing_subscriptions');
 const { canonical, fail } = require('./billing_cycles');
 
@@ -19,13 +19,41 @@ function webRequest(req, page) {
   if (!/^[A-Z0-9][A-Z0-9_-]{0,59}$/.test(owner)) denied();
   if (page && !keys.length) return { owner };
   const key = page ? q[keys[0]] : req.get('x-api-key');
-  if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(key)) denied();
+  if (typeof key !== 'string' || !key.trim()) denied();
   return { owner, key };
 }
 
+// La clave se busca únicamente en el titular solicitado. Nunca buscar un dominio por clave.
+async function domainAccess(db, owner) {
+  const docs = await db.collection('tenant_config').find({ _id: owner }, {
+    projection:{ key:1 }, collation:{ locale:'en', strength:2 }
+  }).limit(2).toArray();
+  if (docs.length !== 1) return null;
+  const value = docs[0].key;
+  const key = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  if (!key) return null;
+  // La URL resultante sirve únicamente para leer consumos de este titular.
+  // Cambiar la clave en Configuración invalida la firma sin guardar otra credencial.
+  const secret = process.env.AUTH_COOKIE_SECRET;
+  const proof = secret ? 'v1.' + createHmac('sha256',secret)
+    .update(JSON.stringify(['asisto:billing:read:v1',owner,key])).digest('base64url') : '';
+  return { key, proof };
+}
+
 async function verifyLink(db, owner, key) {
+  const access = await domainAccess(db,owner);
+  const received = digest(key);
+  if (access && (timingSafeEqual(received,digest(access.key)) ||
+      (access.proof && timingSafeEqual(received,digest(access.proof))))) {
+    if (!(await groupsFor(db)).some(g=>g.owner===owner)) denied();
+    if (!access.proof) fail(503,'No se configuró la firma de consumos en el servidor.');
+    return access.proof;
+  }
+  // Mantener los enlaces privados de 5.00.386 sin modificar ni emitir registros.
+  if (!/^[a-zA-Z0-9_-]{43}$/.test(key)) denied();
   const record = await db.collection('billing_web_links').findOne({ _id:owner }, { projection:{ hash:1 } });
-  if (!/^[0-9a-f]{64}$/.test(record?.hash) || !timingSafeEqual(digest(key),Buffer.from(record.hash,'hex'))) denied();
+  if (!/^[0-9a-f]{64}$/.test(record?.hash) || !timingSafeEqual(received,Buffer.from(record.hash,'hex'))) denied();
+  return key;
 }
 
 const address = (owner,key) => '/mis-consumos?dominio=' + encodeURIComponent(owner) + '#apiKey=' + key;
@@ -38,7 +66,9 @@ async function manageLink(db, owner, input, user) {
   const { action, revision } = input || {};
   if (action === 'status') {
     const current = await links.findOne({ _id:owner });
-    return { ok:true, active:!!current?.hash, revision:current?.revision || 0 };
+    const access = await domainAccess(db,owner);
+    return { ok:true, active:!!current?.hash, revision:current?.revision || 0,
+      ...(access?.proof ? { domainKey:true, path:address(owner,access.proof) } : {}) };
   }
   if (!['issue','revoke'].includes(action) || !Number.isSafeInteger(revision) || revision < 0) fail(400,'Acción inválida.');
   const key = action === 'issue' ? randomBytes(32).toString('base64url') : null;
