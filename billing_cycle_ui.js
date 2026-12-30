@@ -12,13 +12,14 @@ const icons = {
 const icon = k => `<svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[k]}"/></svg>`;
 const downloads = '<button data-file="pdf">PDF</button><button data-file="xlsx">Excel</button>';
 const period = '<select id="period" aria-label="Período de facturación" disabled><option value="">Cargando…</option></select>';
-function page(title,style,content,admin,preview,externalOwner='') {
+function page(title,style,content,admin,preview,externalOwner='',scopedProof='') {
+  const args = JSON.stringify([admin,preview,externalOwner,scopedProof]).replaceAll('<','\\u003c');
   return `<!doctype html><html lang="es-AR"><head><meta charset="utf-8"><title>${title} · Asisto</title>
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{margin:0}button,select{cursor:pointer}button:disabled,select:disabled{cursor:wait;opacity:.65}[hidden]{display:none!important}
     button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #48b1eb;outline-offset:2px}
     ${style}</style></head><body>${content}
-    <script>(${client.toString()})(${admin},${preview},${JSON.stringify(externalOwner).replaceAll('<','\\u003c')})</script></body></html>`;
+    <script>(${client.toString()})(...${args})</script></body></html>`;
 }
 function renderAccessError() {
   return `<!doctype html><html lang="es-AR"><head><meta charset="utf-8">
@@ -30,7 +31,7 @@ function renderAccessError() {
     <p>Verificá el dominio y la clave de la aplicación. Si el problema continúa, pedile al administrador que revise el acceso a consumos.</p>
     </main></body></html>`;
 }
-function renderCustomer(preview = false, externalOwner = '') {
+function renderCustomer(preview = false, externalOwner = '', scopedProof = '') {
   return page('Mis consumos', css + `
     body{background:#010e22} #asisto-ciclo{min-height:100vh;display:grid;align-items:center}
     #asisto-ciclo .caja{width:100%;min-width:0} #asisto-ciclo h2 span{overflow-wrap:anywhere}
@@ -64,7 +65,7 @@ function renderCustomer(preview = false, externalOwner = '') {
         ${Object.entries({inicio:'Volver',detalle:'Ver detalle',comparar:'Comparar',exportar:'Exportar'}).map(([mode,title]) => `<button data-mode="${mode}" hidden>${icon(mode)}${title}</button>`).join('')}
         <button id="retry" hidden>Reintentar</button>
       </footer>
-    </div></main>`,false,preview,externalOwner);
+    </div></main>`,false,preview,externalOwner,scopedProof);
 }
 
 function renderAdmin() {
@@ -135,7 +136,7 @@ function renderAdmin() {
 }
 
 // Se sirve como script de la pantalla. Los textos de Mongo sólo entran por textContent.
-function client(admin, preview, externalOwner) {
+function client(admin, preview, externalOwner, scopedProof) {
   const id = key => document.getElementById(key);
   const all = sel => Array.from(document.querySelectorAll(sel));
   const put = (key,text) => { id(key).textContent = text; };
@@ -147,9 +148,13 @@ function client(admin, preview, externalOwner) {
   const short = p => p.from.slice(0,7)===p.cut.slice(0,7) ? '20–'+date(p.cut,false) : date(p.from,false)+' – '+date(p.cut,false);
   const make = (tag,text='') => { const node = document.createElement(tag); node.textContent=text; return node; };
   const api = externalOwner ? '/mis-consumos/datos' : '/api/token-control/billing';
-  const apiKey = externalOwner ? new URLSearchParams(location.hash.slice(1)).get('apiKey') : '';
+  // Las claves de integración se usan sólo en la apertura. Para enlaces privados
+  // ya limitados al titular, leer el valor validado por URL o el fragmento anterior.
+  const query = new URLSearchParams(location.search);
+  const apiKey = externalOwner && (scopedProof || query.get('apiKey') || query.get('apikey') ||
+    query.get('api_key') || query.get('key') || new URLSearchParams(location.hash.slice(1)).get('apiKey'));
   const externalOptions = externalOwner ? { credentials:'omit', redirect:'error', headers:{'X-API-Key':apiKey || ''} } : {};
-  const owner = preview ? new URLSearchParams(location.search).get('owner') : '';
+  const owner = preview ? query.get('owner') : '';
   const modes = all('[data-mode]');
   let data, serial=0, view='inicio', listing=false, comparison=false, editing;
   function line(key,values) {

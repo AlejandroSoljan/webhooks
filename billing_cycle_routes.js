@@ -53,16 +53,15 @@ function mountCycleRoutes(app, auth, access, database, rates) {
   // La aplicación externa nunca hereda el alcance ni el rol de una sesión abierta.
   app.get('/mis-consumos', route(async (req,res) => {
     const { owner, key, viaHeader } = webRequest(req,true);
+    let scopedProof = '';
     if (key !== undefined) {
       const proof = await verifyLink(await database(),owner,key);
-      const path = address(owner,proof);
-      // La aplicación puede pedir el enlace por cabecera sin incluir su clave en la URL.
-      if (viaHeader) return res.json({ok:true,path});
-      return res.redirect(303,path);
+      if (viaHeader) return res.json({ok:true,path:address(owner,proof)});
+      // La navegación conserva la URL de entrada. Nunca reflejar la clave recibida en el HTML.
+      if (proof !== key) scopedProof = proof;
     }
-    // El fragmento del enlace sólo lo recibe el navegador. Este HTML no contiene consumos.
     res.set('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'");
-    res.type('html').send(renderCustomer(false,owner));
+    res.type('html').send(renderCustomer(false,owner,scopedProof));
   }, true));
   app.get('/mis-consumos/datos', route(async (req,res) => {
     const { owner, key } = webRequest(req,false);

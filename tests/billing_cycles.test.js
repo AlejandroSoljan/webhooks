@@ -121,6 +121,34 @@ test('sesión obligatoria por titular para consulta y descarga, sin escalar a ot
   assert.doesNotMatch(JSON.stringify(data),/BBB|CCC|Oculto|company|tokens/);
 });
 
+// Recorrido de la apertura directa, sin seguir redirecciones ni sustituir la URL.
+async function directPage(response,expectedUrl,originalKey){
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('location'),null);
+  assert.equal(response.headers.get('referrer-policy'),'no-referrer');
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  assert.equal(response.url,expectedUrl.href);
+  const html=await response.text();
+  assert.ok(!html.includes(originalKey) && !html.includes(encodeURIComponent(originalKey)));
+  const dom=new JSDOM(html,{runScripts:'outside-only',url:response.url});
+  const w=dom.window;
+  let credential;
+  try{
+    w.fetch=(path,options)=>{
+      assert.equal(new URL(path,url).pathname,'/mis-consumos/datos');
+      assert.ok(!path.includes('apiKey='));
+      credential=options.headers['X-API-Key'];
+      return fetch(new URL(path,url),options);
+    };
+    w.eval(w.document.scripts[0].textContent);
+    for(let i=0;i<150 && !w.document.getElementById('notice').hidden;i++) await new Promise(done=>setTimeout(done,20));
+    assert.ok(w.document.getElementById('notice').hidden,w.document.getElementById('notice').textContent);
+    assert.equal(w.location.href,expectedUrl.href);
+    assert.ok(credential);
+    return credential;
+  }finally{w.close();}
+}
+
 test('Mis consumos sin sesión controla cada consulta, comparación y archivo por clave del titular',async()=>{
   const configure=(action,revision,actor='root',owner='AAA',extra={})=>request('/link/'+owner,actor,{
     method:'POST',headers:{'content-type':'application/json','X-Asisto-Billing':'1',...extra},body:JSON.stringify({action,revision})
@@ -144,8 +172,7 @@ test('Mis consumos sin sesión controla cada consulta, comparación y archivo po
   assert.ok(!JSON.stringify(await db.collection('billing_web_links').findOne({_id:'AAA'})).includes(key));
   assert.deepEqual(await (await configure('status')).json(),{ok:true,revision:1,active:true});
   const direct=await fetch(publicUrl('?tenantId=aaa&apiKey='+key),{redirect:'manual'});
-  assert.equal(direct.status,303);
-  assert.equal(direct.headers.get('location'),issued.path);
+  assert.equal(await directPage(direct,publicUrl('?tenantId=aaa&apiKey='+key),key),key);
   const denied=await fetch(publicUrl('?dominio=CCC&key='+key));
   assert.equal(denied.status,403);
   assert.match(denied.headers.get('content-type'),/text\/html/);
@@ -197,11 +224,9 @@ test('usa la key ya configurada, incluso repetida, sin copiarla a la URL final n
   const open=(id,k=key,field='apiKey')=>fetch(new URL('/mis-consumos?tenantId='+id+'&'+field+'='+encodeURIComponent(k),url),{redirect:'manual'});
   const read=(id,k,extra='')=>fetch(new URL('/mis-consumos/datos?dominio='+id+extra,url),{headers:{'X-API-Key':k},redirect:'manual'});
   const a=await open('aaa'),c=await open('CCC',key,'key');
-  assert.equal(a.status,303);assert.equal(c.status,303);
-  const path=a.headers.get('location');
-  assert.ok(!path.includes(encodeURIComponent(key)));
-  const extract=path=>new URLSearchParams(new URL(path,url).hash.slice(1)).get('apiKey');
-  const proof=extract(path),other=extract(c.headers.get('location'));
+  const proof=await directPage(a,new URL('/mis-consumos?tenantId=aaa&apiKey='+encodeURIComponent(key),url),key);
+  const other=await directPage(c,new URL('/mis-consumos?tenantId=CCC&key='+encodeURIComponent(key),url),key);
+  const path='/mis-consumos?dominio=AAA#apiKey='+proof;
   assert.ok(proof && other && proof!==other);
   assert.equal((await open('BBB')).status,403);
   assert.equal((await open('AAA','')).status,403);
@@ -249,11 +274,10 @@ test('la clave de la ventana QR abre sólo el consolidado pedido y la firma no s
   const read=(id,key,q='')=>fetch(new URL('/mis-consumos/datos?dominio='+id+q,url),
     {redirect:'manual',headers:{'X-API-Key':key}});
   const res=await open('aaa');
-  assert.equal(res.status,303);
-  const path=res.headers.get('location');
-  assert.match(path,/^\/mis-consumos\?dominio=AAA#apiKey=v1\./);
-  assert.ok(!decodeURIComponent(path).includes(qrKey));
-  const proof=new URLSearchParams(new URL(path,url).hash.slice(1)).get('apiKey');
+  const expected=new URL('/mis-consumos?'+new URLSearchParams({tenantId:'aaa',apiKey:qrKey}),url);
+  const proof=await directPage(res,expected,qrKey);
+  assert.match(proof,/^v1\./);
+  const path='/mis-consumos?dominio=AAA#apiKey='+proof;
   const viaHeader=await page('dominio=AAA',{'X-API-Key':qrKey});
   assert.deepEqual(await viaHeader.json(),{ok:true,path});
   assert.match(viaHeader.headers.get('cache-control'),/no-store/);
@@ -261,7 +285,7 @@ test('la clave de la ventana QR abre sólo el consolidado pedido y la firma no s
   assert.equal((await page('tenantId=AAA&view=admin',{'X-API-Key':qrKey})).status,403);
   assert.equal((await open('BBB')).status,403);
   assert.equal((await open('UNKNOWN')).status,403);
-  assert.equal((await open('CCC')).status,303); // Titular sin key local.
+  assert.equal((await open('CCC')).status,200); // Titular sin key local.
   assert.equal((await open('AAA',process.env.DOMAIN_STATUS_API_KEY)).status,403);
   const data=await (await read('AAA',proof,'&compare=1')).json();
   assert.deepEqual(data.rows.map(r=>r.owner),['AAA']);
@@ -275,7 +299,7 @@ test('la clave de la ventana QR abre sólo el consolidado pedido y la firma no s
     .update(JSON.stringify(['asisto:billing:read:v1','AAA',tenantKey])).digest('base64url');
   assert.notEqual(proof,previous);
   assert.equal((await read('AAA',previous)).status,200);
-  assert.equal((await open('AAA',tenantKey)).status,303);
+  assert.equal((await open('AAA',tenantKey)).status,200);
   process.env.WWEB_API_KEY='';
   assert.equal((await open('AAA')).status,403);
   assert.equal((await read('AAA',proof)).status,403);

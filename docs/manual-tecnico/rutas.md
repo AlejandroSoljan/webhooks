@@ -198,7 +198,7 @@ Este índice estático no es un contrato OpenAPI: incluye rutas internas, posibl
 | GET | `/mail/settings` | [src/support/extension.js:89](../../src/support/extension.js#L89) | `, route(async (req,s,scope) => mailFactory(s).view(scope)));` |
 | GET | `/memory` | [src/support/routes.js:79](../../src/support/routes.js#L79) | `, route((req, s, scope) => s.col('memory').find(scope).limit(500).toArray()));` |
 | GET | `/messages` | [src/support/extension.js:179](../../src/support/extension.js#L179) | `, route(async (req, s, scope) => {` |
-| GET | `/mis-consumos/datos` | [billing_cycle_routes.js:67](../../billing_cycle_routes.js#L67) | `, route(async (req,res) => {` |
+| GET | `/mis-consumos/datos` | [billing_cycle_routes.js:66](../../billing_cycle_routes.js#L66) | `, route(async (req,res) => {` |
 | GET | `/mis-consumos` | [billing_cycle_routes.js:54](../../billing_cycle_routes.js#L54) | `, route(async (req,res) => {` |
 | GET | `/novedades` | [endpoint.js:1908](../../endpoint.js#L1908) | `, (_req, res) => {` |
 | GET | `/productos` | [endpoint.js:7980](../../endpoint.js#L7980) | `, async (req, res) => {` |
