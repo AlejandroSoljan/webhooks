@@ -49,7 +49,7 @@ El alta y el cambio de contraseña aceptan de 8 a 128 caracteres sin requisitos 
 
 Pruebas sintéticas en `tests/mecan_password_recovery.test.js` con MongoDB aislado, agente MSM simulado, correo capturado y DOM. Verificar la configuración real con `/me` y comprobar las dos vistas sin solicitar enlaces a clientes. La recepción en un dispositivo y la entrega SMTP se verifican aparte, con un destinatario autorizado y el canal configurado.
 
-## Continuidad de sesión en Android
+## Continuidad de sesión en Android y iPhone
 
 La sesión de Mi cuenta dura 30 días desde el ingreso. Una sesión vigente en el servidor no prueba que la app esté abierta ni que el teléfono conserve su cookie. El Centro de aplicaciones mide actividad de instalaciones. El dato de último acceso de una cuenta puede cambiar al consultar su perfil.
 
@@ -59,6 +59,19 @@ La sesión de Mi cuenta dura 30 días desde el ingreso. Una sesión vigente en e
 * Salir o eliminar la cuenta borra también la vinculación local. Restablecer la contraseña revoca las sesiones. La reinstalación, el borrado del almacenamiento o la pérdida de la clave requieren volver a autenticarse. Se crea un índice disperso sobre `cookieHash` en `mecan_account_sessions`. Sin migración manual, cambios de variables ni actualización nativa.
 
 Pruebas en `tests/mecan_android_session.test.js` con MongoDB aislado y Web Crypto. Probar además en Chromium con un perfil de prueba persistente, cerrar y abrir sin cookies, verificar que vuelve el perfil y que salir corta el acceso. La prueba en un dispositivo físico se registra aparte.
+
+La misma vinculación se activa en la vista integrada de iPhone y en la app que se identifica como MecanIOS. Se conserva el formato interno de las sesiones previas de Android. La comprobación por HTTPS con WebKit y Chromium incluye reinicio sin cookie, ingreso, cambio de contraseña, revocación y salida. No equivale a una prueba física. El registro de una sesión iOS no proporciona por sí solo un destino de Firebase. Hace falta que la app entregue su identificador de instalación y el token correspondiente al backend.
+
+## Usuarios en el Centro de aplicaciones
+
+Se abre en Notificaciones App, dominio MCN, pestaña Usuarios. Enlace directo `/ui/notificaciones-app?tenant=MCN&tab=users`. Las rutas requieren la sesión administrativa, permiso de notificaciones y acceso al dominio MCN. Un superadministrador debe seleccionar MCN. Al cambiar de dominio se descartan los datos de la ficha y las respuestas anteriores. No registrar contenido de búsquedas ni respuestas con datos de contacto.
+
+* `GET /api/customer-notifications/MCN/center/users` devuelve los indicadores globales y 25 cuentas por página en orden de último acceso. Admite `page` y `filter` (all, recent, returning, inactive, session, offline o reachable). `POST /api/customer-notifications/MCN/center/users/search` admite esos parámetros y una búsqueda por nombre, correo o teléfono en el campo `search` del cuerpo para evitar datos personales en las URL.
+* `GET /api/customer-notifications/MCN/center/users/:id` entrega contactos y verificaciones, fecha de alta, último acceso, sesiones vigentes, dispositivos agrupados e historial. Nunca devuelve hashes, tokens, cookies o identificadores de sesión. Se incluyen las cuentas anteriores sin tenantId de las colecciones dedicadas de Mecan y se excluyen dominios ajenos y cuentas vencidas. Los indicadores de acceso usan la fecha de alta, último acceso y eventos autenticados. Nuevos corresponde a siete días, recurrentes a dos días distintos de Argentina o más en los últimos 30 días e inactivos a 30 días sin acceso. Los indicadores se pueden superponer. Las sesiones vigentes se validan por versión y vencimiento. No acreditan presencia en tiempo real.
+* Se registra alta, ingreso, consulta de perfil, reanudación y salida en `mecan_account_events`, por dominio y cuenta, con vencimiento de un año y eliminación al borrar la cuenta. Las consultas del perfil se agrupan en intervalos de cinco minutos. Las fichas muestran hasta 100 accesos y, por separado, hasta 100 eventos de dispositivos desde su última vinculación continua. Estos últimos pueden incluir uso sin identificar. El historial anterior se limita a lo efectivamente medido. El cliente puede comunicar un token tardío. Al cerrar sesión se retira el vínculo correspondiente y al restablecer la contraseña se retiran los vínculos de la cuenta.
+* Al confirmar una notificación individual, `POST /api/customer-notifications/MCN/center/send` recibe además `accountId` y las instalaciones elegidas. Revalida grupo, cuenta, vigencia, permiso informado, vínculo, estado de token y destinatarios completos. Un dispositivo compartido con vínculos en conflicto no admite el envío. Los vínculos anteriores sin marca de sesión exigen una única sesión anterior vigente que ya existiera al vincular el dispositivo. Una selección desactualizada devuelve 409. Se conservan la prevención de duplicados y el historial general. Una aceptación de Firebase no garantiza entrega ni apertura.
+
+Validar con `tests/app_center_users.test.js` y las pruebas de cuentas, turnero y permisos. Usar datos sintéticos y remitente simulado. Controlar el resumen de producción sin exponer fichas ni enviar mensajes de prueba. El alta de índices es automática. Publicar backend y ambos turneros juntos. Sin nuevas variables.
 
 ## Validación y activación
 

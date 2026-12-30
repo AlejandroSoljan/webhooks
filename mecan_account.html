@@ -34,7 +34,9 @@
 <script>
 (()=>{'use strict';if(window.AsistoNative)document.body.classList.add('native');const el=id=>document.getElementById(id);let challenge='',resetToken='',busy=false,fromProfile=false,whatsapp=false;
 function show(id){document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!==id);el('error').textContent='';el('status').textContent='';}
-const android=!!window.AsistoNative&&/Android/i.test(navigator.userAgent);
+const ua=navigator.userAgent;
+const iosApp=/MecanIOS\//i.test(ua)||(/iPhone|iPad|iPod/i.test(ua)&&/AppleWebKit/i.test(ua)&&!/(?:Safari|CriOS|FxiOS|EdgiOS|OPiOS)\//i.test(ua));
+const mobileApp=(!!window.AsistoNative&&/Android/i.test(ua))||iosApp;
 const encode=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 function deviceStore(mode,entry){
  return new Promise((resolve,reject)=>{
@@ -57,7 +59,7 @@ async function makeDevice(){
  return {privateKey:keys.privateKey,deviceKey:encode(await crypto.subtle.exportKey('spki',keys.publicKey))};
 }
 async function api(path,body,ref){
- const auth=android&&(path==='login'||path==='register'||(path==='verify'&&!body.fromProfile));
+ const auth=mobileApp&&(path==='login'||path==='register'||(path==='verify'&&!body.fromProfile));
  const device=auth?await makeDevice().catch(()=>null):null;
  const headers=body?{'content-type':'application/json'}:{};
  if(ref)headers['X-Mecan-Device']=ref;
@@ -81,11 +83,11 @@ async function api(path,body,ref){
    await deviceStore('put',{ref:handle,privateKey:device.privateKey}).catch(()=>deviceStore('clear').catch(()=>{}));
   }else await deviceStore('clear').catch(()=>{});
  }
- if(android&&(path==='logout'||path==='delete'))await deviceStore('clear').catch(()=>{});
+ if(mobileApp&&(path==='logout'||path==='delete'))await deviceStore('clear').catch(()=>{});
  return x;
 }
 async function currentAccount(){
- const saved=android&&!resetPage?await deviceStore('get').catch(()=>null):null;
+ const saved=mobileApp&&!resetPage?await deviceStore('get').catch(()=>null):null;
  const x=await api('me',null,saved?.ref);
  if(x.account||!saved)return x;
  try{
@@ -101,7 +103,16 @@ async function currentAccount(){
   return x;
  }
 }
-function profile(a){el('verify-phone').hidden=!whatsapp||a.phoneVerified;el('greeting').textContent='Hola, '+a.name;el('email-status').textContent=a.emailVerified?'Correo verificado':'Correo sin verificar';el('phone-status').textContent=a.phoneVerified?'WhatsApp verificado':'WhatsApp sin verificar';el('profile-data').textContent=a.email+' · '+a.phone;el('features').textContent=a.features?.length?a.features.join(' · '):'Todavía no hay beneficios habilitados para tu cuenta.';show('profile');if(window.AsistoNative){const pushToken=window.AsistoNativePushToken||localStorage.asistoPushToken;if(pushToken)api('link-device',{installId:window.AsistoNative.getInstallId(),pushToken}).catch(()=>{});}}async function run(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);el('error').textContent='';try{await fn();}catch(e){el('error').textContent=e.message;}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}document.addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b&&!busy)show(b.dataset.view);});
+function profile(a){el('verify-phone').hidden=!whatsapp||a.phoneVerified;el('greeting').textContent='Hola, '+a.name;el('email-status').textContent=a.emailVerified?'Correo verificado':'Correo sin verificar';el('phone-status').textContent=a.phoneVerified?'WhatsApp verificado':'WhatsApp sin verificar';el('profile-data').textContent=a.email+' · '+a.phone;el('features').textContent=a.features?.length?a.features.join(' · '):'Todavía no hay beneficios habilitados para tu cuenta.';show('profile');linkCurrentDevice();}
+function linkCurrentDevice(){
+ if(el('profile').hidden||!window.AsistoNative?.getInstallId)return;
+ try{
+  const pushToken=window.AsistoNativePushToken||localStorage.asistoPushToken;
+  if(pushToken)api('link-device',{installId:window.AsistoNative.getInstallId(),pushToken}).catch(()=>{});
+ }catch{}
+}
+window.addEventListener('asisto-push-token',linkCurrentDevice);
+async function run(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);el('error').textContent='';try{await fn();}catch(e){el('error').textContent=e.message;}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}document.addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b&&!busy)show(b.dataset.view);});
 function openChallenge(x,profileMode){
   fromProfile=profileMode;
   challenge=x.challenge;
@@ -152,13 +163,13 @@ if(resetPage){
 }
 run(async()=>{
  let x;
- if(android&&!resetPage){
+ if(mobileApp&&!resetPage){
   el('welcome').hidden=true;
   el('status').textContent='Comprobando tu sesión…';
  }
  try{x=await currentAccount();}
  finally{
-  if(android&&!resetPage){
+  if(mobileApp&&!resetPage){
    el('welcome').hidden=!!x?.account;
    el('status').textContent='';
   }
