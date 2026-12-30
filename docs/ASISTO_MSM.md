@@ -49,6 +49,17 @@ El alta y el cambio de contraseña aceptan de 8 a 128 caracteres sin requisitos 
 
 Pruebas sintéticas en `tests/mecan_password_recovery.test.js` con MongoDB aislado, agente MSM simulado, correo capturado y DOM. Verificar la configuración real con `/me` y comprobar las dos vistas sin solicitar enlaces a clientes. La recepción en un dispositivo y la entrega SMTP se verifican aparte, con un destinatario autorizado y el canal configurado.
 
+## Continuidad de sesión en Android
+
+La sesión de Mi cuenta dura 30 días desde el ingreso. Una sesión vigente en el servidor no prueba que la app esté abierta ni que el teléfono conserve su cookie. El Centro de aplicaciones mide actividad de instalaciones. El dato de último acceso de una cuenta puede cambiar al consultar su perfil.
+
+* En Android con el puente AsistoNative, el alta directa, la verificación que inicia sesión y el login aceptan además `deviceKey`, una clave pública P-256 en formato SPKI y base64url. Solo al autenticar se vincula a la sesión. La respuesta devuelve una referencia aleatoria en `X-Mecan-Device`. La app guarda esa referencia y la clave privada no exportable de Web Crypto en IndexedDB, sin guardar la contraseña ni la cookie en almacenamiento web. El ingreso común funciona sin este soporte. Las sesiones anteriores necesitan un nuevo ingreso para vincularse.
+* Al abrir Mi cuenta, `GET /api/mecan-account/me` acepta la referencia en ese encabezado para evitar mostrar otra sesión. Si no hay una cookie válida y existe la clave local, `POST /api/mecan-account/resume-challenge` recibe `ref` y devuelve un desafío de 60 segundos. Una nueva petición reemplaza el desafío anterior. La app firma el contexto de Mecan, el origen, la referencia y el desafío con ECDSA SHA-256.
+* `POST /api/mecan-account/resume` recibe `ref`, `challenge` y `signature` (IEEE P1363, base64url). Exige el origen central, la firma válida, la cuenta activa y la sesión original sin revocar ni vencer. Consume el desafío una sola vez, rota la cookie HttpOnly y conserva el vencimiento original. Se vuelve a consultar el perfil. Cada ruta de reanudación limita a 120 solicitudes por IP y minuto. El identificador de instalación y el token de notificaciones no autorizan el acceso.
+* Salir o eliminar la cuenta borra también la vinculación local. Restablecer la contraseña revoca las sesiones. La reinstalación, el borrado del almacenamiento o la pérdida de la clave requieren volver a autenticarse. Se crea un índice disperso sobre `cookieHash` en `mecan_account_sessions`. Sin migración manual, cambios de variables ni actualización nativa.
+
+Pruebas en `tests/mecan_android_session.test.js` con MongoDB aislado y Web Crypto. Probar además en Chromium con un perfil de prueba persistente, cerrar y abrir sin cookies, verificar que vuelve el perfil y que salir corta el acceso. La prueba en un dispositivo físico se registra aparte.
+
 ## Validación y activación
 
 El publicador de Lightsail empaqueta `src/web/msm_conversations.html` dentro de `src` y el cliente en `static/msm_conversations_client.js`. Verificar ambos en el release activo antes de habilitar la bandeja. Comprobar que el enlace del aviso conserve el chat después del inicio de sesión. Para probar solo el enlace con un destinatario usar la URL de bandeja sin chat y evitar simular una nueva consulta en la línea productiva, porque una entrada real notifica a toda la lista configurada.

@@ -33,7 +33,75 @@
 </main><nav aria-label="Navegación principal"><a href="/customer-app/MCN"><svg viewBox="0 0 24 24"><path d="m3 11 9-8 9 8M5 10v10h14V10M9 20v-6h6v6"/></svg>Inicio</a><a href="/qr/MCN?scan=1"><svg viewBox="0 0 24 24"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M8 8v8M11 8v8M15 8v8"/></svg>Escanear</a><a href="/customer-app/MCN?view=turns"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/></svg>Turnos</a><a href="/customer-app/MCN?view=ticket"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6h5"/></svg>Mi turno</a><a class="active" aria-current="page" href="/customer-app/MCN/account"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg>Mi cuenta</a></nav>
 <script>
 (()=>{'use strict';if(window.AsistoNative)document.body.classList.add('native');const el=id=>document.getElementById(id);let challenge='',resetToken='',busy=false,fromProfile=false,whatsapp=false;
-function show(id){document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!==id);el('error').textContent='';el('status').textContent='';}async function api(path,body){const r=await fetch('/api/mecan-account/'+path,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const x=await r.json().catch(()=>({}));if(!r.ok&&x.loginRequired){el('login-form').elements.email.value=el('register-form').elements.email.value;show('login');el('login-form').elements.password.focus();}if(!r.ok)throw Error(x.error||'No pudimos completar la operación. Intentá nuevamente.');return x;}function profile(a){el('verify-phone').hidden=!whatsapp||a.phoneVerified;el('greeting').textContent='Hola, '+a.name;el('email-status').textContent=a.emailVerified?'Correo verificado':'Correo sin verificar';el('phone-status').textContent=a.phoneVerified?'WhatsApp verificado':'WhatsApp sin verificar';el('profile-data').textContent=a.email+' · '+a.phone;el('features').textContent=a.features?.length?a.features.join(' · '):'Todavía no hay beneficios habilitados para tu cuenta.';show('profile');if(window.AsistoNative){const pushToken=window.AsistoNativePushToken||localStorage.asistoPushToken;if(pushToken)api('link-device',{installId:window.AsistoNative.getInstallId(),pushToken}).catch(()=>{});}}async function run(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);el('error').textContent='';try{await fn();}catch(e){el('error').textContent=e.message;}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}document.addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b&&!busy)show(b.dataset.view);});
+function show(id){document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!==id);el('error').textContent='';el('status').textContent='';}
+const android=!!window.AsistoNative&&/Android/i.test(navigator.userAgent);
+const encode=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+function deviceStore(mode,entry){
+ return new Promise((resolve,reject)=>{
+  const open=indexedDB.open('mecan-cuenta',1);
+  open.onupgradeneeded=()=>open.result.createObjectStore('device');
+  open.onblocked=open.onerror=()=>reject(Error('No se pudo abrir el almacenamiento de la app.'));
+  open.onsuccess=()=>{
+   const db=open.result;
+   try{
+    const tx=db.transaction('device',mode==='get'?'readonly':'readwrite'),store=tx.objectStore('device');
+    const op=mode==='get'?store.get('current'):mode==='put'?store.put(entry,'current'):store.delete('current');
+    tx.oncomplete=()=>resolve(op.result);
+    tx.onabort=()=>reject(tx.error);
+   }catch(err){reject(err);}finally{db.close();}
+  };
+ });
+}
+async function makeDevice(){
+ const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
+ return {privateKey:keys.privateKey,deviceKey:encode(await crypto.subtle.exportKey('spki',keys.publicKey))};
+}
+async function api(path,body,ref){
+ const auth=android&&(path==='login'||path==='register'||(path==='verify'&&!body.fromProfile));
+ const device=auth?await makeDevice().catch(()=>null):null;
+ const headers=body?{'content-type':'application/json'}:{};
+ if(ref)headers['X-Mecan-Device']=ref;
+ const r=await fetch('/api/mecan-account/'+path,{
+  method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',headers,
+  body:body?JSON.stringify(device?{...body,deviceKey:device.deviceKey}:body):undefined
+ });
+ const x=await r.json().catch(()=>({}));
+ if(!r.ok&&x.loginRequired){
+  el('login-form').elements.email.value=el('register-form').elements.email.value;
+  show('login');el('login-form').elements.password.focus();
+ }
+ if(!r.ok){
+  const err=Error(x.error||'No pudimos completar la operación. Intentá nuevamente.');
+  err.status=r.status;
+  throw err;
+ }
+ if(auth&&x.account){
+  const handle=r.headers.get('X-Mecan-Device');
+  if(device&&handle){
+   await deviceStore('put',{ref:handle,privateKey:device.privateKey}).catch(()=>deviceStore('clear').catch(()=>{}));
+  }else await deviceStore('clear').catch(()=>{});
+ }
+ if(android&&(path==='logout'||path==='delete'))await deviceStore('clear').catch(()=>{});
+ return x;
+}
+async function currentAccount(){
+ const saved=android&&!resetPage?await deviceStore('get').catch(()=>null):null;
+ const x=await api('me',null,saved?.ref);
+ if(x.account||!saved)return x;
+ try{
+  const {ref,privateKey}=saved;
+  const {challenge}=await api('resume-challenge',{ref});
+  const proof=new TextEncoder().encode('mecan-session-v1\n'+location.origin+'\n'+ref+'\n'+challenge);
+  const signature=encode(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},privateKey,proof));
+  await api('resume',{ref,challenge,signature});
+  return await api('me',null,ref);
+ }catch(e){
+  if(e.status===401||e.name==='InvalidAccessError')await deviceStore('clear').catch(()=>{});
+  else el('error').textContent='No pudimos recuperar la sesión. Volvé a abrir Mi cuenta para reintentar.';
+  return x;
+ }
+}
+function profile(a){el('verify-phone').hidden=!whatsapp||a.phoneVerified;el('greeting').textContent='Hola, '+a.name;el('email-status').textContent=a.emailVerified?'Correo verificado':'Correo sin verificar';el('phone-status').textContent=a.phoneVerified?'WhatsApp verificado':'WhatsApp sin verificar';el('profile-data').textContent=a.email+' · '+a.phone;el('features').textContent=a.features?.length?a.features.join(' · '):'Todavía no hay beneficios habilitados para tu cuenta.';show('profile');if(window.AsistoNative){const pushToken=window.AsistoNativePushToken||localStorage.asistoPushToken;if(pushToken)api('link-device',{installId:window.AsistoNative.getInstallId(),pushToken}).catch(()=>{});}}async function run(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);el('error').textContent='';try{await fn();}catch(e){el('error').textContent=e.message;}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}document.addEventListener('click',e=>{const b=e.target.closest('[data-view]');if(b&&!busy)show(b.dataset.view);});
 function openChallenge(x,profileMode){
   fromProfile=profileMode;
   challenge=x.challenge;
@@ -83,7 +151,18 @@ if(resetPage){
  if(!el('recover').hidden)el('error').textContent='Abrí el enlace completo que recibiste o pedí uno nuevo.';
 }
 run(async()=>{
- const x=await api('me');
+ let x;
+ if(android&&!resetPage){
+  el('welcome').hidden=true;
+  el('status').textContent='Comprobando tu sesión…';
+ }
+ try{x=await currentAccount();}
+ finally{
+  if(android&&!resetPage){
+   el('welcome').hidden=!!x?.account;
+   el('status').textContent='';
+  }
+ }
  whatsapp=!!x.verification?.whatsapp;
  if(whatsapp){
   el('phone-label').textContent='Celular con WhatsApp';
