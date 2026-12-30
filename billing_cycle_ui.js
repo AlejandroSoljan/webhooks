@@ -12,15 +12,15 @@ const icons = {
 const icon = k => `<svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[k]}"/></svg>`;
 const downloads = '<button data-file="pdf">PDF</button><button data-file="xlsx">Excel</button>';
 const period = '<select id="period" aria-label="Período de facturación" disabled><option value="">Cargando…</option></select>';
-function page(title,style,content,admin,preview) {
+function page(title,style,content,admin,preview,externalOwner='') {
   return `<!doctype html><html lang="es-AR"><head><meta charset="utf-8"><title>${title} · Asisto</title>
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{margin:0}button,select{cursor:pointer}button:disabled,select:disabled{cursor:wait;opacity:.65}[hidden]{display:none!important}
     button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #48b1eb;outline-offset:2px}
     ${style}</style></head><body>${content}
-    <script>(${client.toString()})(${admin},${preview})</script></body></html>`;
+    <script>(${client.toString()})(${admin},${preview},${JSON.stringify(externalOwner).replaceAll('<','\\u003c')})</script></body></html>`;
 }
-function renderCustomer(preview = false) {
+function renderCustomer(preview = false, externalOwner = '') {
   return page('Mis consumos', css + `
     body{background:#010e22} #asisto-ciclo{min-height:100vh;display:grid;align-items:center}
     #asisto-ciclo .caja{width:100%;min-width:0} #asisto-ciclo h2 span{overflow-wrap:anywhere}
@@ -48,13 +48,13 @@ function renderCustomer(preview = false) {
         </div>
         <div id="detalle" hidden><table aria-label="Detalle en pesos"><tbody id="items"></tbody></table></div>
         <div id="comparar" hidden><table class="diferencias" aria-label="Comparación"><thead id="titles"></thead><tbody id="changes"></tbody></table></div>
-        <div id="exportar" class="salida" hidden><div><b>Descargar resumen y comparación</b><div class="opciones" style="margin-top:12px">${downloads}</div></div></div>
+        <div id="exportar" class="salida" hidden><div><b>Descargar resumen y comparación</b><div class="opciones" style="margin-top:12px">${downloads}</div><div id="downloadError" role="alert"></div></div></div>
       </div>
       <footer>
         ${Object.entries({inicio:'Volver',detalle:'Ver detalle',comparar:'Comparar',exportar:'Exportar'}).map(([mode,title]) => `<button data-mode="${mode}" hidden>${icon(mode)}${title}</button>`).join('')}
         <button id="retry" hidden>Reintentar</button>
       </footer>
-    </div></main>`,false,preview);
+    </div></main>`,false,preview,externalOwner);
 }
 
 function renderAdmin() {
@@ -81,6 +81,7 @@ function renderAdmin() {
     dialog{max-width:min(410px,95%);border:0;border-radius:16px;padding:22px;color:#10233c}
     dialog::backdrop{background:#071b3266}dialog input{display:block;width:100%;margin:5px 0}
     dialog label{display:block;margin:16px 0 8px}.actions{margin:12px 0 0}#note{margin-top:12px}
+    .share{font-size:12px;margin-left:10px;padding:3px 7px}#revoke{color:#a53827}#linkError{color:#a53827;margin-top:8px}
     @media print{body{background:white;font-size:10px}main,.panel{padding:0;border:0}.head button,nav,.tools,button,select,#retry,#stats,.back{display:none!important}
     #scroll{overflow:visible}td,th{padding:6px 3px;font-size:9px}tr{break-inside:avoid}@page{size:A4 landscape}}
   `,`
@@ -107,11 +108,24 @@ function renderAdmin() {
         <div id="formError" role="alert"></div>
         <div class="actions"><button type="button" id="cancel">Cancelar</button><button class="primary" id="save">Guardar mínimo</button></div>
       </form></dialog>
+      <dialog id="webLink" aria-labelledby="linkTitle">
+        <h2 id="linkTitle"></h2>
+        <p>Quien tenga el enlace podrá consultar y descargar los consumos de este titular sin iniciar sesión.</p>
+        <div id="linkStatus" role="status"></div>
+        <label id="linkOutput" hidden>Enlace privado de la aplicación<input id="linkUrl" autocomplete="off" readonly></label>
+        <div id="linkError" role="alert"></div>
+        <div class="actions">
+          <button id="issue" class="primary" hidden>Crear enlace</button>
+          <button id="copyLink" class="primary" hidden>Copiar enlace</button>
+          <button id="revoke" hidden>Revocar</button>
+          <button id="closeLink">Cerrar</button>
+        </div>
+      </dialog>
     </main>`,true,false);
 }
 
 // Se sirve como script de la pantalla. Los textos de Mongo sólo entran por textContent.
-function client(admin, preview) {
+function client(admin, preview, externalOwner) {
   const id = key => document.getElementById(key);
   const all = sel => Array.from(document.querySelectorAll(sel));
   const put = (key,text) => { id(key).textContent = text; };
@@ -122,7 +136,9 @@ function client(admin, preview) {
   const label = p => date(p.from) + ' – ' + date(p.to);
   const short = p => p.from.slice(0,7)===p.cut.slice(0,7) ? '20–'+date(p.cut,false) : date(p.from,false)+' – '+date(p.cut,false);
   const make = (tag,text='') => { const node = document.createElement(tag); node.textContent=text; return node; };
-  const api = '/api/token-control/billing';
+  const api = externalOwner ? '/mis-consumos/datos' : '/api/token-control/billing';
+  const apiKey = externalOwner ? new URLSearchParams(location.hash.slice(1)).get('apiKey') : '';
+  const externalOptions = externalOwner ? { credentials:'omit', redirect:'error', headers:{'X-API-Key':apiKey || ''} } : {};
   const owner = preview ? new URLSearchParams(location.search).get('owner') : '';
   const modes = all('[data-mode]');
   let data, serial=0, view='inicio', listing=false, comparison=false, editing;
@@ -138,6 +154,7 @@ function client(admin, preview) {
   }
   function params(exporting=false) {
     const q = new URLSearchParams();
+    if (externalOwner) q.set('dominio',externalOwner);
     if (admin) q.set('view','admin');
     if (id('period').value) q.set('period',id('period').value);
     if (owner) q.set('owner',owner);
@@ -146,7 +163,8 @@ function client(admin, preview) {
     return q;
   }
   async function json(url,options={}) {
-    const res = await fetch(url,{cache:'no-store',...options});
+    if (externalOwner && !apiKey) throw Error('Falta la clave. Abrí el enlace completo de Mis consumos.');
+    const res = await fetch(url,{cache:'no-store',...externalOptions,...options});
     if (res.redirected) throw Error('Sesión vencida. Volvé a ingresar a Asisto.');
     const body = await res.json();
     if (!res.ok || !body.ok) throw Error(body.error || 'No se pudo cargar el período.');
@@ -188,6 +206,41 @@ function client(admin, preview) {
     id('amount').value=r.minimum;
     id('edit').showModal();
   }
+  async function accessLink(owner,action='status',state) {
+    const dialog=id('webLink');
+    if (state?.active && !confirm(action==='revoke'
+      ? '¿Revocar el enlace de '+owner+'? Dejará de funcionar en la aplicación.'
+      : '¿Reemplazar el enlace de '+owner+'? El anterior dejará de funcionar.')) return;
+    if (action==='status') {
+      put('linkTitle','Mis consumos · '+owner);
+      dialog.showModal();
+    }
+    for(const key of ['issue','copyLink','revoke','linkOutput']) id(key).hidden=true;
+    id('linkUrl').value='';
+    put('linkError','');put('linkStatus','Consultando acceso…');
+    id('closeLink').disabled=true;
+    dialog.oncancel=event=>event.preventDefault();
+    try {
+      const result=await json(api+'/link/'+encodeURIComponent(owner),{
+        method:'POST',headers:{'Content-Type':'application/json','X-Asisto-Billing':'1'},
+        body:JSON.stringify({action,revision:state?.revision})
+      });
+      put('linkStatus',result.path?'Copialo ahora. Por seguridad se muestra una sola vez.':
+        result.active?'Ya hay un enlace activo. Reemplazalo sólo si vas a actualizar la aplicación.':
+        action==='revoke'?'Enlace revocado.':'Todavía no hay un enlace activo.');
+      id('issue').hidden=!!result.path;
+      put('issue',result.active?'Reemplazar enlace':'Crear enlace');
+      id('revoke').hidden=!result.active;
+      id('revoke').onclick=()=>accessLink(owner,'revoke',result);
+      id('issue').onclick=()=>accessLink(owner,'issue',result);
+      if(result.path){
+        id('linkUrl').value=new URL(result.path,location.origin).href;
+        id('linkOutput').hidden=id('copyLink').hidden=false;
+        put('copyLink','Copiar enlace');
+      }
+    } catch(err) { put('linkStatus','');put('linkError',err.message); }
+    finally { id('closeLink').disabled=false;dialog.oncancel=null; }
+  }
   function panel(){
     if (!data) return;
     const p = data.period, f = data.fx;
@@ -223,6 +276,10 @@ function client(admin, preview) {
         const link=make('a',r.owner+' ↗');
         link.href='/admin/token-control/mine?owner='+encodeURIComponent(r.owner);
         link.target='_blank';link.rel='noopener';name.append(link);
+        const share=make('button','Enlace del cliente');
+        share.className='share';
+        share.onclick=()=>accessLink(r.owner);
+        name.append(share);
       }
       if(r.company!==r.owner) name.append(make('small',r.company));
       if(!listing && r.domains.length>1) name.append(make('small',r.domains.filter(d=>d!==r.owner).join(' · ')));
@@ -298,9 +355,21 @@ function client(admin, preview) {
   }
   id('period').onchange=load;
   id('retry').onclick=load;
-  for(const b of all('[data-file]'))b.onclick=()=>{
+  for(const b of all('[data-file]'))b.onclick=async()=>{
     const q=params(true); q.set('format',b.dataset.file);
-    location.assign(api+'?'+q);
+    if(!externalOwner) return location.assign(api+'?'+q);
+    b.disabled=true;
+    put('downloadError','');
+    try {
+      const res=await fetch(api+'?'+q,{cache:'no-store',...externalOptions});
+      if(!res.ok) throw Error((await res.json()).error);
+      const a=make('a');
+      a.download='Asisto-'+externalOwner+'-'+q.get('period')+'.'+b.dataset.file;
+      a.href=URL.createObjectURL(await res.blob());
+      document.body.append(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    } catch(err){put('downloadError',err.message || 'No se pudo descargar.');}
+    finally{b.disabled=false;}
   };
   if (admin) {
     id('compare').onclick=()=>{comparison=!comparison;load();};
@@ -308,6 +377,12 @@ function client(admin, preview) {
     id('reload').onclick=load;
     id('filter').onchange=panel;
     id('print').onclick=()=>window.print();
+    id('closeLink').onclick=()=>id('webLink').close();
+    id('webLink').onclose=()=>{id('linkUrl').value='';};
+    id('copyLink').onclick=async()=>{
+      try{await navigator.clipboard.writeText(id('linkUrl').value);put('copyLink','Copiado');}
+      catch{ id('linkUrl').select();put('linkStatus','Copiá el enlace seleccionado.'); }
+    };
     id('cancel').onclick=()=>id('edit').close();
     id('editor').onsubmit=async event=>{
       event.preventDefault();
