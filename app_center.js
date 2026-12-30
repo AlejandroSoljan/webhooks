@@ -27,6 +27,8 @@ function mountAppCenter(app,{auth,getDb,firebaseSender}){
  async function ready(db){if(!indexes)indexes=Promise.all(['customer_app_activity','customer_app_receipts'].flatMap(c=>[db.collection(c).createIndex({expiresAt:1},{expireAfterSeconds:0}),db.collection(c).createIndex({tenantId:1,installId:1,at:-1})])).catch(e=>{indexes=null;throw e;});await indexes;}
  async function list(db,t){const rows=await db.collection('customer_app_devices').find({tenantId:t}).limit(10001).toArray();if(rows.length>10000)throw Error('device_limit');return groupDevices(rows);}
  require('./app_activity_summary').mountActivitySummary(app,{guard,access,wrap,getDb,list});
+ const users=require('./app_center_users');
+ users.mountCenterUsers(app,{auth,guard,access,wrap,getDb,list});
  app.get('/api/customer-notifications/:tenant/center',guard,access,wrap(async(req,res)=>{
   const db=await getDb(),t=req.centerTenant,devices=await list(db,t),since=new Date(Date.now()-7*86400000);
   const [events,history,totals]=await Promise.all([
@@ -50,7 +52,14 @@ function mountAppCenter(app,{auth,getDb,firebaseSender}){
  app.post('/api/customer-notifications/:tenant/center/send',guard,access,json,wrap(async(req,res)=>{
   const t=req.centerTenant,title=clean(req.body.title,80),body=clean(req.body.body,500),url=allowedUrl(req.body.url,t),requestId=clean(req.body.requestId),ids=Array.isArray(req.body.installIds)?req.body.installIds.filter(x=>typeof x==='string').slice(0,1000):[];
   if(!title||!body||!url||!/^[a-zA-Z0-9-]{16,80}$/.test(requestId)||!ids.length)return res.status(400).json({error:'Revisá título, mensaje, destino y destinatarios.'});
-  const db=await getDb();await ready(db);const devices=(await list(db,t)).filter(d=>d.pushToken&&!d.archived&&d.installIds.some(id=>ids.includes(id))),notificationId=hash(t+':'+requestId);
+  const individual=Object.hasOwn(req.body,'accountId');
+  if(individual&&!users.permitted(auth,req))return res.sendStatus(403);
+  const db=await getDb();await ready(db);
+  const groups=await list(db,t),notificationId=hash(t+':'+requestId);
+  const devices=individual?await users.targets(db,groups,req.body.accountId,ids):
+   groups.filter(d=>d.pushToken&&!d.archived&&d.installIds.some(id=>ids.includes(id)));
+  if(individual&&(!devices.length||ids.length!==req.body.installIds.length))
+   return res.status(409).json({error:'Cambió la vinculación del celular. Actualizá la ficha antes de enviar.'});
   if(!devices.length)return res.status(400).json({error:'No hay destinatarios habilitados.'});
   const record={_id:notificationId,tenantId:t,title,body,notificationType:'manual',purpose:clean(req.body.purpose,30),status:'sending',createdAt:new Date(),targetCount:devices.length,successCount:0,failureCount:0,trackingEnabled:true,recipients:devices.map(require('./notification_recipients').snapshot)};
   try{await db.collection('customer_app_notifications').insertOne(record);}catch(e){if(e.code===11000){const old=await db.collection('customer_app_notifications').findOne({_id:notificationId,tenantId:t});return res.json({ok:true,repeated:true,status:old.status,successCount:old.successCount,failureCount:old.failureCount});}throw e;}
