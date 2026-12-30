@@ -20,7 +20,7 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `ASISTO_OPENAI_API_KEY` | [fleteros_viajes_panel.js:1000](../../fleteros_viajes_panel.js#L1000) |
 | `AUDIO_CACHE_TTL_MS` | [logic.js:29](../../logic.js#L29) |
 | `AUTH_COOKIE_NAME` | [auth_ui.js:28](../../auth_ui.js#L28) |
-| `AUTH_COOKIE_SECRET` | [auth_ui.js:29](../../auth_ui.js#L29); [billing_web_links.js:37](../../billing_web_links.js#L37); [src/support/crypto.js:31](../../src/support/crypto.js#L31); [src/support/crypto.js:43](../../src/support/crypto.js#L43) |
+| `AUTH_COOKIE_SECRET` | [auth_ui.js:29](../../auth_ui.js#L29); [billing_web_links.js:31](../../billing_web_links.js#L31); [src/support/crypto.js:31](../../src/support/crypto.js#L31); [src/support/crypto.js:43](../../src/support/crypto.js#L43) |
 | `AUTO_UPDATE_BRANCH` | [app_asisto_ws.js:187](../../app_asisto_ws.js#L187) |
 | `AUTO_UPDATE_CHECK_EVERY_MS` | [app_asisto_ws.js:188](../../app_asisto_ws.js#L188) |
 | `AUTO_UPDATE_ENABLED` | [app_asisto_ws.js:184](../../app_asisto_ws.js#L184) |
@@ -185,5 +185,5 @@ Referencias estáticas; que un nombre exista no significa que sea obligatorio o 
 | `WHATSAPP_VERIFY_TOKEN` | [endpoint.js:11](../../endpoint.js#L11) |
 | `WHISPER_MODEL` | [logic.js:30](../../logic.js#L30) |
 | `WWEB_AGENT_JSON_LIMIT` | [endpoint.js:690](../../endpoint.js#L690) |
-| `WWEB_API_KEY` | [endpoint.js:12](../../endpoint.js#L12); [help_tool.js:29](../../help_tool.js#L29); [src/support/crypto.js:44](../../src/support/crypto.js#L44); [wweb_phone_access.js:60](../../wweb_phone_access.js#L60) |
+| `WWEB_API_KEY` | [billing_web_links.js:52](../../billing_web_links.js#L52); [endpoint.js:12](../../endpoint.js#L12); [help_tool.js:29](../../help_tool.js#L29); [src/support/crypto.js:44](../../src/support/crypto.js#L44); [wweb_phone_access.js:60](../../wweb_phone_access.js#L60) |
 | `WWEB_CONTROL_API_TIMEOUT_MS` | [wweb_control_client.js:58](../../wweb_control_client.js#L58) |

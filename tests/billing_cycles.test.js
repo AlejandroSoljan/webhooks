@@ -229,6 +229,61 @@ test('usa la key ya configurada, incluso repetida, sin copiarla a la URL final n
   assert.equal((await read('CCC',other)).status,200);
 });
 
+test('la clave de la ventana QR abre sólo el consolidado pedido y la firma no sirve para otro titular',async t=>{
+  for(const name of ['WWEB_API_KEY','DOMAIN_STATUS_API_KEY','AUTH_COOKIE_SECRET']){
+    const saved=process.env[name];
+    t.after(()=>{if(saved===undefined) delete process.env[name]; else process.env[name]=saved;});
+  }
+  const crypto=require('node:crypto');
+  const qrKey='QR prueba &+#=', tenantKey='clave local de prueba';
+  const secret=crypto.randomBytes(32).toString('hex');
+  process.env.AUTH_COOKIE_SECRET=secret;
+  process.env.WWEB_API_KEY=qrKey;
+  process.env.DOMAIN_STATUS_API_KEY='estado-independiente';
+  const tenants=db.collection('tenant_config');
+  await tenants.updateOne({_id:'AAA'},{$set:{key:tenantKey}});
+  t.after(()=>tenants.updateOne({_id:'AAA'},{$unset:{key:1}}));
+  const before=await db.collection('billing_web_links').find({}).toArray();
+  const page=(q,headers={})=>fetch(new URL('/mis-consumos?'+q,url),{redirect:'manual',headers});
+  const open=(id,key=qrKey)=>page(new URLSearchParams({tenantId:id,apiKey:key}));
+  const read=(id,key,q='')=>fetch(new URL('/mis-consumos/datos?dominio='+id+q,url),
+    {redirect:'manual',headers:{'X-API-Key':key}});
+  const res=await open('aaa');
+  assert.equal(res.status,303);
+  const path=res.headers.get('location');
+  assert.match(path,/^\/mis-consumos\?dominio=AAA#apiKey=v1\./);
+  assert.ok(!decodeURIComponent(path).includes(qrKey));
+  const proof=new URLSearchParams(new URL(path,url).hash.slice(1)).get('apiKey');
+  const viaHeader=await page('dominio=AAA',{'X-API-Key':qrKey});
+  assert.deepEqual(await viaHeader.json(),{ok:true,path});
+  assert.match(viaHeader.headers.get('cache-control'),/no-store/);
+  assert.equal((await page('tenantId=AAA&key=otra',{'X-API-Key':qrKey})).status,403);
+  assert.equal((await page('tenantId=AAA&view=admin',{'X-API-Key':qrKey})).status,403);
+  assert.equal((await open('BBB')).status,403);
+  assert.equal((await open('UNKNOWN')).status,403);
+  assert.equal((await open('CCC')).status,303); // Titular sin key local.
+  assert.equal((await open('AAA',process.env.DOMAIN_STATUS_API_KEY)).status,403);
+  const data=await (await read('AAA',proof,'&compare=1')).json();
+  assert.deepEqual(data.rows.map(r=>r.owner),['AAA']);
+  assert.deepEqual(data.previous.rows.map(r=>r.owner),['AAA']);
+  assert.equal((await read('AAA',qrKey)).status,200);
+  for(const q of ['','&format=pdf','&compare=1&format=xlsx']){
+    assert.equal((await read('CCC',proof,q)).status,403);
+    assert.equal((await read('AAA',proof,q)).status,200);
+  }
+  const previous='v1.'+crypto.createHmac('sha256',secret)
+    .update(JSON.stringify(['asisto:billing:read:v1','AAA',tenantKey])).digest('base64url');
+  assert.notEqual(proof,previous);
+  assert.equal((await read('AAA',previous)).status,200);
+  assert.equal((await open('AAA',tenantKey)).status,303);
+  process.env.WWEB_API_KEY='';
+  assert.equal((await open('AAA')).status,403);
+  assert.equal((await read('AAA',proof)).status,403);
+  assert.equal((await read('AAA',previous)).status,200);
+  assert.equal((await tenants.findOne({_id:'AAA'})).key,tenantKey);
+  assert.deepEqual(await db.collection('billing_web_links').find({}).toArray(),before);
+});
+
 test('periodos vencidos y montos inválidos se rechazan, mínimo cero se conserva y se detectan ediciones simultáneas',async()=>{
   const input={period:'2026-12',amount:0,revision:0};
   for(const amount of [null,-1,1.234,'5',true,NaN]){

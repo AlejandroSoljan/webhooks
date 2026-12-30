@@ -1,4 +1,4 @@
-// Asisto | Acceso de lectura con la clave del titular · 5.00.387
+// Asisto | Acceso de lectura con clave del titular o de la ventana QR · 5.00.388
 'use strict';
 const { randomBytes, createHash, createHmac, timingSafeEqual } = require('node:crypto');
 const { groupsFor } = require('./billing_subscriptions');
@@ -17,10 +17,21 @@ function webRequest(req, page) {
   if (ids.length !== 1 || keys.length > 1) denied();
   const owner = canonical(q[ids[0]]);
   if (!/^[A-Z0-9][A-Z0-9_-]{0,59}$/.test(owner)) denied();
-  if (page && !keys.length) return { owner };
-  const key = page ? q[keys[0]] : req.get('x-api-key');
+  const header = req.get('x-api-key');
+  if (page && keys.length && header !== undefined) denied();
+  if (page && !keys.length && header === undefined) return { owner };
+  const key = keys.length ? q[keys[0]] : header;
   if (typeof key !== 'string' || !key.trim()) denied();
-  return { owner, key };
+  return { owner, key, viaHeader:page && !keys.length };
+}
+
+// Mantener el formato de las firmas de 5.00.387. La integración QR tiene un
+// contexto propio para invalidar sólo sus enlaces al rotar WWEB_API_KEY.
+function signedAccess(owner, key, source) {
+  const secret = process.env.AUTH_COOKIE_SECRET;
+  const proof = secret ? 'v1.' + createHmac('sha256',secret)
+    .update(JSON.stringify(['asisto:billing:'+source+':v1',owner,key])).digest('base64url') : '';
+  return { key, proof };
 }
 
 // La clave se busca únicamente en el titular solicitado. Nunca buscar un dominio por clave.
@@ -31,20 +42,17 @@ async function domainAccess(db, owner) {
   if (docs.length !== 1) return null;
   const value = docs[0].key;
   const key = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
-  if (!key) return null;
-  // La URL resultante sirve únicamente para leer consumos de este titular.
-  // Cambiar la clave en Configuración invalida la firma sin guardar otra credencial.
-  const secret = process.env.AUTH_COOKIE_SECRET;
-  const proof = secret ? 'v1.' + createHmac('sha256',secret)
-    .update(JSON.stringify(['asisto:billing:read:v1',owner,key])).digest('base64url') : '';
-  return { key, proof };
+  return key ? signedAccess(owner,key,'read') : null;
 }
 
 async function verifyLink(db, owner, key) {
-  const access = await domainAccess(db,owner);
   const received = digest(key);
-  if (access && (timingSafeEqual(received,digest(access.key)) ||
-      (access.proof && timingSafeEqual(received,digest(access.proof))))) {
+  const matches = access => access && (timingSafeEqual(received,digest(access.key)) ||
+    (access.proof && timingSafeEqual(received,digest(access.proof))));
+  const qrKey = String(process.env.WWEB_API_KEY || '').trim();
+  const qr = qrKey && signedAccess(owner,qrKey,'qr');
+  const access = matches(qr) ? qr : await domainAccess(db,owner);
+  if (matches(access)) {
     if (!(await groupsFor(db)).some(g=>g.owner===owner)) denied();
     if (!access.proof) fail(503,'No se configuró la firma de consumos en el servidor.');
     return access.proof;
